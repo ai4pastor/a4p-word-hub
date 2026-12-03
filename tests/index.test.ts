@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { dateFromName, dateFromProperty, shortDate } from "../src/note-meta";
+import { DEFAULT_PROPS } from "../src/types";
+import { buildRecord, dominantAxis, WordIndex } from "../src/word-index";
+import { L, note } from "./helpers";
+
+describe("날짜 읽기", () => {
+	it("파일 이름 앞머리", () => {
+		expect(dateFromName("261129_청_교리와 삶2")).toEqual({ date: "2026-11-29", rest: "청_교리와 삶2" });
+		expect(dateFromName("2026-11-29 회의")).toEqual({ date: "2026-11-29", rest: "회의" });
+		expect(dateFromName("20261129_메모")).toEqual({ date: "2026-11-29", rest: "메모" });
+		expect(dateFromName("2026년 3월 1일 주보")?.date).toBe("2026-03-01");
+		expect(dateFromName("회의 2026-03-01 정리")?.date).toBe("2026-03-01");
+	});
+
+	it("날짜가 아닌 숫자", () => {
+		expect(dateFromName("101 조직신학")).toBeNull();
+		expect(dateFromName("261329_잘못된 달")).toBeNull();
+		expect(dateFromName("1234567 번호")).toBeNull();
+	});
+
+	it("속성 값", () => {
+		expect(dateFromProperty("2026-03-17T21:48")).toBe("2026-03-17");
+		expect(dateFromProperty("2026-02-13 23:23")).toBe("2026-02-13");
+		expect(dateFromProperty("어제")).toBeNull();
+		expect(dateFromProperty(null)).toBeNull();
+		expect(shortDate("2026-11-29")).toBe("26.11.29");
+	});
+});
+
+describe("노트 기록 만들기", () => {
+	it("목록 · 글 한 줄 · 빈 항목 · 따옴표 없는 링크", () => {
+		const rec = note("261129_청_거울", {
+			world: [L("📩 201 청소년부 설교"), null],
+			outcome: L("🏷️ 설교"),
+			route: [["📝완료"]],
+			doctrine: [L("🔖십자가"), L("🔖부활"), L("🔖십자가")],
+			tags: ["청소년부", "#2026"],
+		});
+		expect(rec.values.W).toEqual(["📩 201 청소년부 설교"]);
+		expect(rec.values.O).toEqual(["🏷️ 설교"]);
+		expect(rec.values.R).toEqual(["📝완료"]);
+		expect(rec.values.D).toEqual(["🔖십자가", "🔖부활"]);
+		expect(rec.tags).toEqual(["청소년부", "2026"]);
+		expect(rec.date).toBe("2026-11-29");
+		expect(rec.title).toBe("청_거울");
+		expect(rec.top).toBe("300. 설교");
+		expect(rec.anyWord).toBe(true);
+	});
+
+	it("링크가 아닌 글은 따로 담는다", () => {
+		const rec = note("메모", { world: "201 청소년부 설교", doctrine: ["십자가", L("🔖부활")] });
+		expect(rec.plain.W).toEqual(["201 청소년부 설교"]);
+		expect(rec.values.W).toEqual([]);
+		expect(rec.plain.D).toEqual(["십자가"]);
+		expect(rec.values.D).toEqual(["🔖부활"]);
+	});
+
+	it("경로형 · 별칭 링크는 값 이름만", () => {
+		const rec = note("메모", { world: L("900/910. PKM/📩 101 조직신학|조직"), doctrine: [L("🔖부활#정의")] });
+		expect(rec.values.W).toEqual(["📩 101 조직신학"]);
+		expect(rec.values.D).toEqual(["🔖부활"]);
+	});
+
+	it("속성 줄만 있고 값이 없는 노트", () => {
+		const rec = note("빈 노트", { world: null, outcome: [], route: "" });
+		expect(rec.hasKey).toEqual({ W: true, O: true, R: true, D: false });
+		expect(rec.anyWord).toBe(false);
+	});
+
+	it("머리말이 없으면 고친 날을 날짜로", () => {
+		const rec = buildRecord({ path: "메모.md", basename: "메모", mtime: Date.UTC(2026, 0, 15, 12), ctime: 0, frontmatter: null }, DEFAULT_PROPS);
+		expect(rec.date).toBe("2026-01-15");
+		expect(rec.dateGuessed).toBe(true);
+		expect(rec.top).toBe("");
+	});
+
+	it("속성의 날짜", () => {
+		const rec = note("회의록", { created: "2026-05-01T09:00", world: L("📩 101 조직신학") });
+		expect(rec.date).toBe("2026-05-01");
+		expect(rec.dateGuessed).toBe(false);
+	});
+});
+
+describe("색인", () => {
+	it("넣기 · 바꾸기 · 빼기 · 폴더 통째 빼기", () => {
+		const idx = new WordIndex();
+		idx.set(note("가", { world: L("📩 101 조직신학") }, "A"));
+		idx.set(note("나", { world: L("📩 101 조직신학") }, "A/하위"));
+		idx.set(note("다", { doctrine: [L("습관")] }, "B"));
+		expect(idx.size).toBe(3);
+		const v = idx.version;
+		idx.set(note("가", { world: L("📩 102 성경신학") }, "A"));
+		expect(idx.size).toBe(3);
+		expect(idx.version).toBeGreaterThan(v);
+		expect(idx.get("A/가.md")?.values.W).toEqual(["📩 102 성경신학"]);
+		expect(idx.removeUnder("A")).toBe(2);
+		expect(idx.list().map((r) => r.name)).toEqual(["다"]);
+		expect(idx.remove("없는 노트.md")).toBe(false);
+	});
+
+	it("값이 어느 축에서 많이 쓰였나", () => {
+		const idx = new WordIndex();
+		idx.set(note("가", { doctrine: [L("습관")] }));
+		idx.set(note("나", { doctrine: [L("습관")] }));
+		idx.set(note("다", { world: L("습관") }));
+		expect(dominantAxis(idx.usage().get("습관"))).toBe("D");
+		expect(dominantAxis(undefined)).toBeNull();
+	});
+});

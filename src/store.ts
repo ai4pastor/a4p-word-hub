@@ -1,0 +1,249 @@
+import { App, CachedMetadata, EventRef, Events, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
+import { HubSettings } from "./settings-data";
+import { buildTaxonomy, emptyTaxonomy, PkmFile, totalEntries } from "./taxonomy";
+import { isUnder, nfc } from "./text";
+import { Taxonomy } from "./types";
+import { Frontmatter } from "./values";
+import { buildRecord, dominantAxis, WordIndex } from "./word-index";
+
+/**
+ * 볼트의 WORD 정보 — 분류 체계(PKM 폴더)와 색인(노트 머리말).
+ *
+ * 켤 때 비용 0: 창을 처음 열 때 만들고(ensureReady), 그 뒤로는 바뀐 노트만 다시 읽는다.
+ * 리스너는 레이아웃이 준비된 뒤에만 건다(그 전에 걸면 옵시디언이 기존 파일마다 create를 보낸다).
+ */
+
+export type StoreState = "idle" | "building" | "ready";
+
+const CHUNK = 2000;
+
+export class HubStore extends Events {
+	taxonomy: Taxonomy = emptyTaxonomy();
+	index = new WordIndex();
+	state: StoreState = "idle";
+	/** 마지막으로 색인을 만드는 데 걸린 시간(ms) */
+	buildMs = 0;
+
+	private building: Promise<void> | null = null;
+	/** 색인을 만드는 도중에 바뀐 노트 — 끝난 뒤 다시 읽는다 */
+	private dirty = new Set<string>();
+	private cacheResolved = false;
+	private rebuildOnResolved = false;
+	private taxTimer: number | null = null;
+	private emitTimer: number | null = null;
+	private generation = 0;
+
+	constructor(
+		private app: App,
+		private settings: () => HubSettings,
+	) {
+		super();
+	}
+
+	onChange(cb: () => void): EventRef {
+		return this.on("change", cb);
+	}
+
+	/** onLayoutReady 안에서 1회 */
+	register(plugin: Plugin): void {
+		const { vault, metadataCache } = this.app;
+		plugin.registerEvent(metadataCache.on("changed", (file, _data, cache) => this.onChanged(file, cache)));
+		plugin.registerEvent(vault.on("delete", (file) => this.onDelete(file)));
+		plugin.registerEvent(vault.on("rename", (file, oldPath) => this.onRename(file, oldPath)));
+		plugin.registerEvent(vault.on("create", (file) => this.onCreate(file)));
+		plugin.registerEvent(
+			metadataCache.on("resolved", () => {
+				if (this.cacheResolved) return;
+				this.cacheResolved = true;
+				// 옵시디언을 켠 직후 캐시가 덜 찬 채로 만들었으면 한 번 더 만든다
+				if (this.rebuildOnResolved) {
+					this.rebuildOnResolved = false;
+					void this.rebuild();
+				}
+			}),
+		);
+	}
+
+	dispose(): void {
+		this.generation++;
+		if (this.taxTimer !== null) window.clearTimeout(this.taxTimer);
+		if (this.emitTimer !== null) window.clearTimeout(this.emitTimer);
+	}
+
+	get pkmFolder(): string {
+		return this.settings().pkmFolder;
+	}
+
+	/** 색인이 없으면 만든다. 이미 만드는 중이면 그 작업을 함께 기다린다 */
+	ensureReady(onProgress?: (done: number, total: number) => void): Promise<void> {
+		if (this.state === "ready") return Promise.resolve();
+		if (!this.building) this.building = this.build(onProgress).finally(() => (this.building = null));
+		return this.building;
+	}
+
+	/** 설정(PKM 폴더 · 빼고 볼 폴더 · 속성 이름)이 바뀌었거나 「다시 읽기」를 눌렀을 때 */
+	async rebuild(onProgress?: (done: number, total: number) => void): Promise<void> {
+		if (this.building) await this.building.catch(() => undefined);
+		this.state = "idle";
+		await this.ensureReady(onProgress);
+	}
+
+	/** 창을 한 번도 안 열었으면 아무 일도 하지 않는다(다음에 열 때 새 설정으로 만든다) */
+	invalidate(): void {
+		if (this.state === "idle" && !this.building) return;
+		void this.rebuild();
+	}
+
+	inScope(path: string): boolean {
+		if (!path.toLowerCase().endsWith(".md")) return false;
+		const s = this.settings();
+		if (isUnder(path, s.pkmFolder)) return false;
+		for (const ex of s.excludeFolders) if (isUnder(path, ex)) return false;
+		return true;
+	}
+
+	private async build(onProgress?: (done: number, total: number) => void): Promise<void> {
+		const gen = ++this.generation;
+		const started = performance.now();
+		this.state = "building";
+		this.dirty.clear();
+		if (!this.cacheResolved) this.rebuildOnResolved = true;
+
+		const s = this.settings();
+		const files = this.app.vault.getMarkdownFiles();
+		const index = new WordIndex();
+		for (let i = 0; i < files.length; i++) {
+			const f = files[i];
+			const path = nfc(f.path);
+			if (this.inScope(path)) index.set(this.record(f));
+			if (i > 0 && i % CHUNK === 0) {
+				onProgress?.(i, files.length);
+				await new Promise<void>((r) => window.setTimeout(r, 0));
+				if (gen !== this.generation) return;
+			}
+		}
+		this.index = index;
+		for (const path of this.dirty) this.reread(path);
+		this.dirty.clear();
+		this.taxonomy = this.readTaxonomy(s.pkmFolder);
+		this.buildMs = performance.now() - started;
+		this.state = "ready";
+		this.trigger("change");
+	}
+
+	private record(file: TFile, cache?: CachedMetadata | null) {
+		const fm = (cache ?? this.app.metadataCache.getFileCache(file))?.frontmatter as Frontmatter | undefined;
+		return buildRecord(
+			{ path: file.path, basename: file.basename, mtime: file.stat.mtime, ctime: file.stat.ctime, frontmatter: fm },
+			this.settings().props,
+		);
+	}
+
+	private reread(path: string): void {
+		const f = this.app.vault.getAbstractFileByPath(path);
+		if (f instanceof TFile && this.inScope(nfc(f.path))) this.index.set(this.record(f));
+		else this.index.remove(nfc(path));
+	}
+
+	private readTaxonomy(folder: string): Taxonomy {
+		if (!folder) return emptyTaxonomy();
+		const files: PkmFile[] = [];
+		for (const f of this.app.vault.getMarkdownFiles()) {
+			if (isUnder(nfc(f.path), folder)) files.push({ path: f.path, basename: f.basename });
+		}
+		const usage = this.index.usage();
+		return buildTaxonomy(files, folder, { usage: (v) => dominantAxis(usage.get(v)) });
+	}
+
+	/** 설정 화면의 「검증」 — 색인 없이 폴더만 읽어 값 수를 센다(쓰인 속성으로 정하는 ③은 뺌) */
+	previewTaxonomy(folder: string): Taxonomy {
+		const files: PkmFile[] = [];
+		for (const f of this.app.vault.getMarkdownFiles()) {
+			if (isUnder(nfc(f.path), folder)) files.push({ path: f.path, basename: f.basename });
+		}
+		return buildTaxonomy(files, folder);
+	}
+
+	hasValues(): boolean {
+		return totalEntries(this.taxonomy) > 0;
+	}
+
+	// ── 바뀐 것만 다시 읽기 ─────────────────────────────────
+
+	private touchesPkm(path: string): boolean {
+		return isUnder(nfc(path), this.settings().pkmFolder);
+	}
+
+	private scheduleTaxonomy(): void {
+		if (this.taxTimer !== null) window.clearTimeout(this.taxTimer);
+		this.taxTimer = window.setTimeout(() => {
+			this.taxTimer = null;
+			if (this.state !== "ready") return;
+			this.taxonomy = this.readTaxonomy(this.settings().pkmFolder);
+			this.emitSoon();
+		}, 300);
+	}
+
+	private emitSoon(): void {
+		if (this.emitTimer !== null) return;
+		this.emitTimer = window.setTimeout(() => {
+			this.emitTimer = null;
+			this.trigger("change");
+		}, 150);
+	}
+
+	private onChanged(file: TFile, cache: CachedMetadata): void {
+		if (file.extension !== "md") return;
+		if (this.state === "building") {
+			this.dirty.add(file.path);
+			return;
+		}
+		if (this.state !== "ready") return;
+		const path = nfc(file.path);
+		if (!this.inScope(path)) return;
+		this.index.set(this.record(file, cache));
+		this.emitSoon();
+	}
+
+	private onCreate(file: TAbstractFile): void {
+		if (this.state !== "ready") return;
+		if (file instanceof TFile && file.extension === "md" && this.touchesPkm(file.path)) this.scheduleTaxonomy();
+	}
+
+	private onDelete(file: TAbstractFile): void {
+		if (this.state === "building") {
+			this.dirty.add(file.path);
+			return;
+		}
+		if (this.state !== "ready") return;
+		const path = nfc(file.path);
+		const removed = file instanceof TFolder ? this.index.removeUnder(path) > 0 : this.index.remove(path);
+		if (this.touchesPkm(path) || isUnder(this.settings().pkmFolder, path)) this.scheduleTaxonomy();
+		if (removed) this.emitSoon();
+	}
+
+	private onRename(file: TAbstractFile, oldPath: string): void {
+		if (this.state === "building") {
+			// 폴더 이름이 바뀌면 그 아래 경로가 통째로 달라진다 — 끝난 뒤 한 번 더 만든다
+			this.rebuildOnResolved = false;
+			window.setTimeout(() => void this.rebuild(), 0);
+			return;
+		}
+		if (this.state !== "ready") return;
+		const from = nfc(oldPath);
+		if (file instanceof TFolder) {
+			// 하위 파일마다 rename이 온다는 보장이 없다 — 옛 경로를 빼고 새 경로를 직접 다시 읽는다
+			this.index.removeUnder(from);
+			const prefix = nfc(file.path);
+			for (const f of this.app.vault.getMarkdownFiles()) {
+				const p = nfc(f.path);
+				if (isUnder(p, prefix) && this.inScope(p)) this.index.set(this.record(f));
+			}
+		} else if (file instanceof TFile) {
+			this.index.remove(from);
+			if (file.extension === "md" && this.inScope(nfc(file.path))) this.index.set(this.record(file));
+		}
+		if (this.touchesPkm(from) || this.touchesPkm(file.path) || isUnder(this.settings().pkmFolder, from)) this.scheduleTaxonomy();
+		this.emitSoon();
+	}
+}

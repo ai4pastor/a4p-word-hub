@@ -1,0 +1,91 @@
+import { AxisId, AxisRule, AXES, DEFAULT_PROPS, DEFAULT_RULES, PropertyNames } from "./types";
+import { FilterState, normalizeFilter, SortKey } from "./query";
+import { normalizeFolder } from "./text";
+
+/** 설정 값 — 옵시디언에 기대지 않는다(노드에서 시험). */
+
+export const SETTINGS_VERSION = 1;
+
+export interface HubSettings {
+	settingsVersion: number;
+	/** 값 노트가 모인 폴더(볼트 기준). 빈 값이면 아직 안 정함 */
+	pkmFolder: string;
+	/** 목록에서 빼고 볼 폴더들 */
+	excludeFolders: string[];
+	props: PropertyNames;
+	/** D축을 부르는 이름 — Doctrine · Discipline 등 */
+	dName: string;
+	rules: Record<AxisId, AxisRule>;
+	/** 값 자체를 바꾸는 일(만들기 · 이름 바꾸기 · 합치기) 잠금 — 값 목록의 정본이 따로 있는 볼트용 */
+	lockValues: boolean;
+	sort: SortKey;
+	/** 마지막에 보던 조건 — 다시 열면 그대로 */
+	lastFilter: FilterState | null;
+}
+
+export const DEFAULT_SETTINGS: HubSettings = {
+	settingsVersion: SETTINGS_VERSION,
+	pkmFolder: "",
+	excludeFolders: [],
+	props: { ...DEFAULT_PROPS },
+	dName: "Doctrine",
+	rules: cloneRules(DEFAULT_RULES),
+	lockValues: false,
+	sort: "date",
+	lastFilter: null,
+};
+
+function cloneRules(r: Record<AxisId, AxisRule>): Record<AxisId, AxisRule> {
+	return { W: { ...r.W }, O: { ...r.O }, R: { ...r.R }, D: { ...r.D } };
+}
+
+function str(v: unknown, fallback: string): string {
+	return typeof v === "string" ? v : fallback;
+}
+
+function nonEmpty(v: unknown, fallback: string): string {
+	return typeof v === "string" && v.trim() ? v.trim() : fallback;
+}
+
+function clampInt(v: unknown, min: number, max: number, fallback: number): number {
+	const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+	if (!isFinite(n)) return fallback;
+	return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/** 저장된 data.json(없는 키 · 다른 판 · 손으로 고친 값)을 안전한 설정으로 */
+export function normalizeSettings(raw: unknown): HubSettings {
+	const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+	const d = DEFAULT_SETTINGS;
+	const p = (o.props && typeof o.props === "object" ? o.props : {}) as Record<string, unknown>;
+	const r = (o.rules && typeof o.rules === "object" ? o.rules : {}) as Record<string, unknown>;
+
+	const rules = cloneRules(DEFAULT_RULES);
+	for (const axis of AXES) {
+		const a = (r[axis] && typeof r[axis] === "object" ? r[axis] : {}) as Record<string, unknown>;
+		rules[axis].min = clampInt(a.min, 0, 20, rules[axis].min);
+		rules[axis].max = clampInt(a.max, Math.max(1, rules[axis].min), 50, rules[axis].max);
+	}
+
+	const exclude = Array.isArray(o.excludeFolders)
+		? Array.from(new Set(o.excludeFolders.filter((x): x is string => typeof x === "string").map(normalizeFolder).filter(Boolean)))
+		: [];
+
+	return {
+		settingsVersion: SETTINGS_VERSION,
+		pkmFolder: normalizeFolder(str(o.pkmFolder, d.pkmFolder)),
+		excludeFolders: exclude,
+		props: {
+			W: nonEmpty(p.W, d.props.W),
+			O: nonEmpty(p.O, d.props.O),
+			R: nonEmpty(p.R, d.props.R),
+			D: nonEmpty(p.D, d.props.D),
+			tags: nonEmpty(p.tags, d.props.tags),
+		},
+		dName: nonEmpty(o.dName, d.dName),
+		rules,
+		lockValues: o.lockValues === true,
+		sort: o.sort === "name" || o.sort === "mtime" ? o.sort : "date",
+		lastFilter: o.lastFilter ? normalizeFilter(o.lastFilter) : null,
+	};
+}

@@ -1,0 +1,552 @@
+import { AXES, AxisId, AxisRule, DEFAULT_RULES, Taxonomy } from "./types";
+import { NoteRecord } from "./word-index";
+import { resolveValue } from "./taxonomy";
+import { compareKo, nfc } from "./text";
+
+/**
+ * 조합 필터 — 옵시디언에 기대지 않는다(노드에서 시험).
+ *
+ * - 축 사이는 「그리고」. 축 안은 축마다 「또는(any)」 / 「모두(all)」를 고른다.
+ * - 값 옆 숫자 = 누르면 나올 노트 수. 「또는」 축은 자기 축 조건만 빼고 세고,
+ *   「모두」 축은 지금 결과 안에서 센다(더 고르면 좁혀지므로).
+ * - 다시 훑는 것은 색인 한 번뿐이다(노트 수만큼).
+ */
+
+export type Dim = AxisId | "tags" | "folder" | "year";
+export const DIMS: Dim[] = ["W", "O", "R", "D", "tags", "folder", "year"];
+
+/** 「값 없음」을 뜻하는 자리 표시 */
+export const EMPTY = "∅";
+
+export type MatchMode = "any" | "all";
+
+export interface AxisFilter {
+	include: string[];
+	exclude: string[];
+	mode: MatchMode;
+}
+
+export type IssueKind = "plain" | "unknown" | "over" | "emptyKey" | "noWord";
+export const ISSUE_KINDS: IssueKind[] = ["plain", "unknown", "over", "emptyKey", "noWord"];
+
+export interface FilterState {
+	axes: Record<AxisId, AxisFilter>;
+	/** 모두 가진 노트만 */
+	tags: string[];
+	/** 맨 위 폴더 — 또는 */
+	folders: string[];
+	/** 연도 — 또는 */
+	years: number[];
+	/** 이름에 든 글자(띄어 쓴 낱말 모두) */
+	text: string;
+	issue: IssueKind | null;
+}
+
+export const DEFAULT_MODE: Record<AxisId, MatchMode> = { W: "any", O: "any", R: "any", D: "all" };
+
+export function emptyFilter(): FilterState {
+	const ax = (axis: AxisId): AxisFilter => ({ include: [], exclude: [], mode: DEFAULT_MODE[axis] });
+	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", issue: null };
+}
+
+export function cloneFilter(f: FilterState): FilterState {
+	const ax = (a: AxisFilter): AxisFilter => ({ include: a.include.slice(), exclude: a.exclude.slice(), mode: a.mode });
+	return {
+		axes: { W: ax(f.axes.W), O: ax(f.axes.O), R: ax(f.axes.R), D: ax(f.axes.D) },
+		tags: f.tags.slice(),
+		folders: f.folders.slice(),
+		years: f.years.slice(),
+		text: f.text,
+		issue: f.issue,
+	};
+}
+
+/** 저장된 값(다른 판·손으로 고친 data.json)을 안전한 모양으로 */
+export function normalizeFilter(raw: unknown): FilterState {
+	const f = emptyFilter();
+	if (!raw || typeof raw !== "object") return f;
+	const o = raw as Record<string, unknown>;
+	const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map(nfc) : []);
+	const axes = (o.axes ?? {}) as Record<string, unknown>;
+	for (const axis of AXES) {
+		const a = (axes[axis] ?? {}) as Record<string, unknown>;
+		f.axes[axis].include = strs(a.include);
+		f.axes[axis].exclude = strs(a.exclude);
+		if (a.mode === "any" || a.mode === "all") f.axes[axis].mode = a.mode;
+	}
+	f.tags = strs(o.tags);
+	f.folders = strs(o.folders);
+	f.years = Array.isArray(o.years) ? o.years.filter((x): x is number => typeof x === "number" && isFinite(x)) : [];
+	f.text = typeof o.text === "string" ? o.text : "";
+	f.issue = ISSUE_KINDS.includes(o.issue as IssueKind) ? (o.issue as IssueKind) : null;
+	return f;
+}
+
+export function isEmptyFilter(f: FilterState): boolean {
+	return (
+		AXES.every((a) => f.axes[a].include.length === 0 && f.axes[a].exclude.length === 0) &&
+		f.tags.length === 0 &&
+		f.folders.length === 0 &&
+		f.years.length === 0 &&
+		!f.text.trim() &&
+		!f.issue
+	);
+}
+
+export function activeCount(f: FilterState): number {
+	let n = f.tags.length + f.folders.length + f.years.length + (f.issue ? 1 : 0);
+	for (const a of AXES) n += f.axes[a].include.length + f.axes[a].exclude.length;
+	return n;
+}
+
+// ── 값 넣고 빼기 ─────────────────────────────────────────
+
+function toggle<T>(list: T[], v: T): T[] {
+	return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+}
+
+/** 값을 조건에 넣는다(이미 있으면 뺀다). 「빼고 보기」에 있던 값이면 그쪽에서 옮긴다 */
+export function toggleInclude(f: FilterState, axis: AxisId, value: string): void {
+	const a = f.axes[axis];
+	a.exclude = a.exclude.filter((x) => x !== value);
+	a.include = toggle(a.include, value);
+}
+
+export function toggleExclude(f: FilterState, axis: AxisId, value: string): void {
+	const a = f.axes[axis];
+	a.include = a.include.filter((x) => x !== value);
+	a.exclude = toggle(a.exclude, value);
+}
+
+export function toggleTag(f: FilterState, tag: string): void {
+	f.tags = toggle(f.tags, tag);
+}
+
+export function toggleFolder(f: FilterState, folder: string): void {
+	f.folders = toggle(f.folders, folder);
+}
+
+export function toggleYear(f: FilterState, year: number): void {
+	f.years = toggle(f.years, year);
+}
+
+// ── 검사(점검) ────────────────────────────────────────────
+
+function isKnown(tax: Taxonomy, axis: AxisId, value: string): boolean {
+	return tax.byValue[axis].has(value) || (axis === "W" && tax.groupEntries.has(value));
+}
+
+/** 노트 하나에 걸린 문제 종류 */
+export function issuesOf(rec: NoteRecord, tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): IssueKind[] {
+	const out: IssueKind[] = [];
+	if (!rec.anyWord) {
+		out.push("noWord");
+		if (rec.hasKey.W || rec.hasKey.O || rec.hasKey.R) out.push("emptyKey");
+		return out;
+	}
+	let plain = false;
+	let unknown = false;
+	let over = false;
+	let emptyKey = false;
+	for (const axis of AXES) {
+		const n = rec.values[axis].length + rec.plain[axis].length;
+		if (rec.plain[axis].length > 0) plain = true;
+		if (n > rules[axis].max) over = true;
+		if (n === 0 && rec.hasKey[axis] && rules[axis].min > 0) emptyKey = true;
+		for (const v of rec.values[axis]) if (!isKnown(tax, axis, v)) unknown = true;
+	}
+	if (plain) out.push("plain");
+	if (unknown) out.push("unknown");
+	if (over) out.push("over");
+	if (emptyKey) out.push("emptyKey");
+	return out;
+}
+
+export interface HealthSummary {
+	/** 문제 종류별 노트 수 */
+	notes: Record<IssueKind, number>;
+	/** 축별 건수 — 화면의 「world 2 · outcome 6」 줄 */
+	plain: Record<AxisId, number>;
+	unknown: Record<AxisId, number>;
+	over: Record<AxisId, number>;
+	emptyKey: Record<AxisId, number>;
+	/** PKM 폴더에 없는데 쓰인 값(축별, 많이 쓰인 순) */
+	unknownValues: Record<AxisId, [string, number][]>;
+	/** 한 번도 안 쓰인 값 */
+	unused: Record<AxisId, string[]>;
+	total: number;
+}
+
+export function healthSummary(records: NoteRecord[], tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): HealthSummary {
+	const zero = (): Record<AxisId, number> => ({ W: 0, O: 0, R: 0, D: 0 });
+	const notes: Record<IssueKind, number> = { plain: 0, unknown: 0, over: 0, emptyKey: 0, noWord: 0 };
+	const plain = zero();
+	const unknown = zero();
+	const over = zero();
+	const emptyKey = zero();
+	const unknownMap: Record<AxisId, Map<string, number>> = { W: new Map(), O: new Map(), R: new Map(), D: new Map() };
+	const used: Record<AxisId, Set<string>> = { W: new Set(), O: new Set(), R: new Set(), D: new Set() };
+
+	for (const rec of records) {
+		for (const kind of issuesOf(rec, tax, rules)) notes[kind]++;
+		if (!rec.anyWord) {
+			for (const axis of AXES) if (rec.hasKey[axis] && rules[axis].min > 0) emptyKey[axis]++;
+			continue;
+		}
+		for (const axis of AXES) {
+			const n = rec.values[axis].length + rec.plain[axis].length;
+			if (rec.plain[axis].length > 0) plain[axis]++;
+			if (n > rules[axis].max) over[axis]++;
+			if (n === 0 && rec.hasKey[axis] && rules[axis].min > 0) emptyKey[axis]++;
+			let hasUnknown = false;
+			for (const v of rec.values[axis]) {
+				used[axis].add(v);
+				if (!isKnown(tax, axis, v)) {
+					hasUnknown = true;
+					unknownMap[axis].set(v, (unknownMap[axis].get(v) ?? 0) + 1);
+				}
+			}
+			if (hasUnknown) unknown[axis]++;
+		}
+	}
+
+	const unknownValues = {} as Record<AxisId, [string, number][]>;
+	const unused = {} as Record<AxisId, string[]>;
+	for (const axis of AXES) {
+		unknownValues[axis] = Array.from(unknownMap[axis].entries()).sort((a, b) => b[1] - a[1] || compareKo(a[0], b[0]));
+		unused[axis] = tax.entries[axis].filter((e) => !used[axis].has(e.value)).map((e) => e.value);
+	}
+	return { notes, plain, unknown, over, emptyKey, unknownValues, unused, total: records.length };
+}
+
+// ── 조건 맞추기 ───────────────────────────────────────────
+
+interface CompiledAxis {
+	active: boolean;
+	mode: MatchMode;
+	/** 고른 값마다 「이 중 하나를 가지면 맞음」 묶음 — 대분류를 고르면 그 아래 값 전부 */
+	alts: Set<string>[];
+	/** alts를 합친 것(「또는」 빠른 판정 · 「함께 쓰인 값」에서 빼기) */
+	union: Set<string>;
+	wantEmpty: boolean;
+	exclude: Set<string>;
+	excludeEmpty: boolean;
+}
+
+export interface CompiledFilter {
+	axes: Record<AxisId, CompiledAxis>;
+	tags: string[];
+	folders: Set<string>;
+	years: Set<number>;
+	words: string[];
+	issue: IssueKind | null;
+	tax: Taxonomy;
+	rules: Record<AxisId, AxisRule>;
+	/** World 값 → 묶음 이름 */
+	groupOf: Map<string, string>;
+}
+
+export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): CompiledFilter {
+	const groupOf = new Map<string, string>();
+	const members = new Map<string, string[]>();
+	for (const e of tax.entries.W) {
+		if (!e.group) continue;
+		groupOf.set(e.value, e.group);
+		const list = members.get(e.group);
+		if (list) list.push(e.value);
+		else members.set(e.group, [e.value]);
+	}
+	const expand = (axis: AxisId, value: string): Set<string> => {
+		const set = new Set<string>([value]);
+		if (axis === "W") for (const m of members.get(value) ?? []) set.add(m);
+		return set;
+	};
+
+	const axes = {} as Record<AxisId, CompiledAxis>;
+	for (const axis of AXES) {
+		const a = f.axes[axis];
+		const alts = a.include.filter((v) => v !== EMPTY).map((v) => expand(axis, v));
+		const union = new Set<string>();
+		for (const s of alts) for (const v of s) union.add(v);
+		const exclude = new Set<string>();
+		for (const v of a.exclude) if (v !== EMPTY) for (const x of expand(axis, v)) exclude.add(x);
+		axes[axis] = {
+			active: a.include.length > 0 || a.exclude.length > 0,
+			mode: a.mode,
+			alts,
+			union,
+			wantEmpty: a.include.includes(EMPTY),
+			exclude,
+			excludeEmpty: a.exclude.includes(EMPTY),
+		};
+	}
+	return {
+		axes,
+		tags: f.tags.slice(),
+		folders: new Set(f.folders),
+		years: new Set(f.years),
+		words: f.text.toLowerCase().split(/\s+/).filter(Boolean).map(nfc),
+		issue: f.issue,
+		tax,
+		rules,
+		groupOf,
+	};
+}
+
+function passesAxis(rec: NoteRecord, axis: AxisId, c: CompiledAxis): boolean {
+	if (!c.active) return true;
+	const vals = rec.values[axis];
+	const isEmpty = vals.length === 0 && rec.plain[axis].length === 0;
+	if (c.excludeEmpty && isEmpty) return false;
+	if (c.exclude.size > 0) for (const v of vals) if (c.exclude.has(v)) return false;
+	if (c.alts.length === 0 && !c.wantEmpty) return true;
+	if (c.mode === "any") {
+		if (c.wantEmpty && isEmpty) return true;
+		for (const v of vals) if (c.union.has(v)) return true;
+		return false;
+	}
+	if (c.wantEmpty && !isEmpty) return false;
+	for (const alt of c.alts) {
+		let hit = false;
+		for (const v of vals) {
+			if (alt.has(v)) {
+				hit = true;
+				break;
+			}
+		}
+		if (!hit) return false;
+	}
+	return true;
+}
+
+function passesDim(rec: NoteRecord, c: CompiledFilter, dim: Dim): boolean {
+	switch (dim) {
+		case "tags":
+			for (const t of c.tags) if (!rec.tags.includes(t)) return false;
+			return true;
+		case "folder":
+			return c.folders.size === 0 || c.folders.has(rec.top);
+		case "year":
+			return c.years.size === 0 || c.years.has(rec.year);
+		default:
+			return passesAxis(rec, dim, c.axes[dim]);
+	}
+}
+
+/** 글자 찾기·점검처럼 어느 축의 숫자에도 늘 걸리는 조건 */
+function passesFixed(rec: NoteRecord, c: CompiledFilter): boolean {
+	for (const w of c.words) if (!rec.lower.includes(w)) return false;
+	if (c.issue && !issuesOf(rec, c.tax, c.rules).includes(c.issue)) return false;
+	return true;
+}
+
+export function matches(rec: NoteRecord, c: CompiledFilter): boolean {
+	if (!passesFixed(rec, c)) return false;
+	for (const dim of DIMS) if (!passesDim(rec, c, dim)) return false;
+	return true;
+}
+
+function dimMode(c: CompiledFilter, dim: Dim): MatchMode {
+	if (dim === "tags") return "all";
+	if (dim === "folder" || dim === "year") return "any";
+	return c.axes[dim].mode;
+}
+
+export interface Facets {
+	axes: Record<AxisId, Map<string, number>>;
+	/** World 묶음 이름 → 노트 수 */
+	groups: Map<string, number>;
+	tags: Map<string, number>;
+	folders: Map<string, number>;
+	years: Map<number, number>;
+}
+
+export interface CoValue {
+	axis: AxisId;
+	value: string;
+	count: number;
+}
+
+export interface QueryResult {
+	hits: NoteRecord[];
+	facets: Facets;
+	/** 결과 노트들이 함께 가진 값(조건에 든 값은 뺌), 많은 순 */
+	co: CoValue[];
+	/** 살펴본 노트 수 */
+	scanned: number;
+}
+
+function bump<K>(map: Map<K, number>, key: K): void {
+	map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function countDim(rec: NoteRecord, c: CompiledFilter, dim: Dim, facets: Facets): void {
+	switch (dim) {
+		case "tags":
+			for (const t of rec.tags) bump(facets.tags, t);
+			return;
+		case "folder":
+			bump(facets.folders, rec.top);
+			return;
+		case "year":
+			bump(facets.years, rec.year);
+			return;
+		default: {
+			const vals = rec.values[dim];
+			if (vals.length === 0 && rec.plain[dim].length === 0) {
+				bump(facets.axes[dim], EMPTY);
+				return;
+			}
+			for (const v of vals) bump(facets.axes[dim], v);
+			if (dim === "W") {
+				let seen: string | null = null;
+				let more: Set<string> | null = null;
+				for (const v of vals) {
+					const g = c.groupOf.get(v) ?? (c.tax.groupEntries.has(v) ? v : "");
+					if (!g || g === seen || more?.has(g)) continue;
+					if (seen === null) seen = g;
+					else (more ??= new Set()).add(g);
+					bump(facets.groups, g);
+				}
+			}
+		}
+	}
+}
+
+export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 18): QueryResult {
+	const facets: Facets = {
+		axes: { W: new Map(), O: new Map(), R: new Map(), D: new Map() },
+		groups: new Map(),
+		tags: new Map(),
+		folders: new Map(),
+		years: new Map(),
+	};
+	const coMaps: Record<AxisId, Map<string, number>> = { W: new Map(), O: new Map(), R: new Map(), D: new Map() };
+	const hits: NoteRecord[] = [];
+
+	for (const rec of records) {
+		if (!passesFixed(rec, c)) continue;
+		let failed: Dim | null = null;
+		let fails = 0;
+		for (const dim of DIMS) {
+			if (passesDim(rec, c, dim)) continue;
+			fails++;
+			failed = dim;
+			if (fails > 1) break;
+		}
+		if (fails === 0) {
+			hits.push(rec);
+			for (const dim of DIMS) countDim(rec, c, dim, facets);
+			for (const axis of AXES) for (const v of rec.values[axis]) bump(coMaps[axis], v);
+		} else if (fails === 1 && failed && dimMode(c, failed) === "any") {
+			countDim(rec, c, failed, facets);
+		}
+	}
+
+	const co: CoValue[] = [];
+	for (const axis of AXES) {
+		const inc = c.axes[axis];
+		for (const [value, count] of coMaps[axis]) {
+			if (inc.union.has(value)) continue;
+			// 결과 전부가 가진 값은 좁히는 데 쓸모가 없다
+			if (count === hits.length && hits.length > 1) continue;
+			co.push({ axis, value, count });
+		}
+	}
+	co.sort((a, b) => b.count - a.count || AXES.indexOf(a.axis) - AXES.indexOf(b.axis) || compareKo(a.value, b.value));
+	return { hits, facets, co: co.slice(0, coLimit), scanned: records.length };
+}
+
+// ── 정렬 ─────────────────────────────────────────────────
+
+export type SortKey = "date" | "name" | "mtime";
+
+export function sortHits(hits: NoteRecord[], key: SortKey): NoteRecord[] {
+	const out = hits.slice();
+	if (key === "name") out.sort((a, b) => compareKo(a.title, b.title) || compareKo(a.path, b.path));
+	else if (key === "mtime") out.sort((a, b) => b.mtime - a.mtime || compareKo(a.path, b.path));
+	else
+		out.sort(
+			(a, b) =>
+				Number(a.dateGuessed) - Number(b.dateGuessed) ||
+				(a.date < b.date ? 1 : a.date > b.date ? -1 : 0) ||
+				b.mtime - a.mtime ||
+				compareKo(a.path, b.path),
+		);
+	return out;
+}
+
+// ── 글자로 조건 넣기 ──────────────────────────────────────
+
+export interface ParsedQuery {
+	adds: { axis: AxisId; value: string; exclude: boolean }[];
+	tags: string[];
+	/** 값으로 못 맞춘 조각 — 그대로 이름 찾기에 쓴다 */
+	text: string;
+	/** 「w:없는값」처럼 축은 적었는데 맞는 값이 없던 조각 */
+	unresolved: string[];
+}
+
+const PREFIX: Record<string, AxisId> = { w: "W", o: "O", r: "R", d: "D" };
+
+function tokenize(input: string): string[] {
+	const out: string[] = [];
+	const re = /(-?[a-zA-Z]:)?"([^"]*)"|\S+/g;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(input)) !== null) {
+		if (m[2] !== undefined) out.push((m[1] ?? "") + m[2]);
+		else out.push(m[0]);
+	}
+	return out;
+}
+
+/**
+ * 「w:201 d:십자가 -r:완료 #청소년부 거울」 → 조건. 축 글자는 w·o·r·d, 앞의 -는 「빼고」, #은 태그.
+ * 값은 이름·번호·앞부분으로 맞춘다(「없음」은 값이 빈 노트).
+ */
+export function parseQuery(input: string, tax: Taxonomy): ParsedQuery {
+	const out: ParsedQuery = { adds: [], tags: [], text: "", unresolved: [] };
+	const rest: string[] = [];
+	for (const tok of tokenize(nfc(input))) {
+		const m = tok.match(/^(-)?([wordWORD]):(.+)$/);
+		if (m) {
+			const axis = PREFIX[m[2].toLowerCase()];
+			const q = m[3].trim();
+			if (q === "없음" || q === EMPTY) {
+				out.adds.push({ axis, value: EMPTY, exclude: !!m[1] });
+				continue;
+			}
+			const entry = resolveValue(tax, axis, q);
+			if (entry) out.adds.push({ axis, value: entry.value, exclude: !!m[1] });
+			else out.unresolved.push(tok);
+			continue;
+		}
+		if (tok.startsWith("#") && tok.length > 1) {
+			out.tags.push(tok.slice(1));
+			continue;
+		}
+		rest.push(tok);
+	}
+	out.text = rest.join(" ");
+	return out;
+}
+
+/** 조건을 짧은 글자로 — 저장한 보기 이름·창 제목에 쓴다. 예: "201 · 십자가 · 완료 빼고" */
+export function describeFilter(f: FilterState, tax: Taxonomy): string {
+	const parts: string[] = [];
+	const short = (axis: AxisId, value: string): string => {
+		if (value === EMPTY) return "없음";
+		const e = tax.byValue[axis].get(value) ?? tax.groupEntries.get(value);
+		if (!e) return value;
+		return e.bare;
+	};
+	for (const axis of AXES) {
+		for (const v of f.axes[axis].include) parts.push(short(axis, v));
+		for (const v of f.axes[axis].exclude) parts.push(`${short(axis, v)} 빼고`);
+	}
+	for (const t of f.tags) parts.push(`#${t}`);
+	for (const d of f.folders) parts.push(d || "볼트 맨 위");
+	for (const y of f.years) parts.push(String(y));
+	if (f.text.trim()) parts.push(`「${f.text.trim()}」`);
+	return parts.join(" · ");
+}
