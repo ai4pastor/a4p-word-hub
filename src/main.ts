@@ -1,5 +1,5 @@
-import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
-import { HUB_VIEW, HubModal, HubView } from "./hub-host";
+import { Notice, Plugin, TFile } from "obsidian";
+import { HubModal, OLD_HUB_VIEW } from "./hub-host";
 import { HubActions } from "./hub-actions";
 import type { HubHost, HubSession, HubUI } from "./hub-ui";
 import { ListPicker } from "./picker";
@@ -17,11 +17,11 @@ import { HubWriter } from "./writer";
 export default class WordHubPlugin extends Plugin {
 	settings!: HubSettings;
 	store!: HubStore;
-	/** 탭과 큰 창이 함께 쓰는 화면 상태(조건 · 정렬 · 펼침) */
+	/** 화면 상태(조건 · 정렬 · 보기 · 펼침 · 닫기 직전 모습) — 창을 닫아도 남는다 */
 	session!: HubSession;
 	writer!: HubWriter;
 	actions!: HubActions;
-	/** 지금 떠 있는 화면들(탭 · 큰 창) — 되돌리기 단추를 함께 맞춘다 */
+	/** 지금 떠 있는 화면 — 되돌리기 단추를 맞추고, 조건이 밖에서 바뀌면 다시 그린다 */
 	uis = new Set<HubUI>();
 
 	private saveTimer: number | null = null;
@@ -34,22 +34,21 @@ export default class WordHubPlugin extends Plugin {
 		this.session = {
 			filter: this.settings.lastFilter ? cloneFilter(this.settings.lastFilter) : emptyFilter(),
 			sort: this.settings.sort,
-			openGroups: new Set(),
-			expanded: new Set(),
-			healthOpen: false,
-			view: "list",
-			cross: { row: "O", col: "R" },
+			openGroups: new Set(this.settings.ui.openGroups),
+			expanded: new Set(this.settings.ui.expanded),
+			healthOpen: this.settings.ui.healthOpen,
+			view: this.settings.ui.view,
+			cross: { ...this.settings.ui.cross },
+			last: null,
 		};
 		this.store = new HubStore(this.app, () => this.settings);
 		this.writer = new HubWriter(this);
 		this.actions = new HubActions(this);
 
-		this.registerView(HUB_VIEW, (leaf) => new HubView(leaf, this));
 		this.addSettingTab(new HubSettingTab(this.app, this));
-		this.addRibbonIcon("network", "WORD 허브 열기", () => void this.openTab());
+		this.addRibbonIcon("network", "WORD 허브 열기", () => this.openModal());
 
-		this.addCommand({ id: "open-tab", name: "WORD 허브 열기 (탭)", callback: () => void this.openTab() });
-		this.addCommand({ id: "open-modal", name: "WORD 허브 큰 창으로 열기", callback: () => this.openModal() });
+		this.addCommand({ id: "open-modal", name: "WORD 허브 열기", callback: () => this.openModal() });
 		this.addCommand({ id: "undo-last", name: "WORD 허브 — 마지막으로 고친 것 되돌리기", callback: () => void this.actions.undo() });
 		this.addCommand({ id: "open-from-note", name: "지금 노트의 WORD 값으로 허브 열기", callback: () => void this.openFromNote() });
 		this.addCommand({ id: "open-saved-view", name: "저장한 보기 열기", callback: () => this.pickSavedView() });
@@ -57,6 +56,8 @@ export default class WordHubPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
 			this.store.register(this);
+			// 예전 판(0.3까지)이 남긴 허브 탭은 걷어 낸다 — 이제 큰 창 하나로만 연다
+			this.app.workspace.detachLeavesOfType(OLD_HUB_VIEW);
 		});
 	}
 
@@ -81,17 +82,6 @@ export default class WordHubPlugin extends Plugin {
 		for (const ui of this.uis) void ui.syncUndo();
 	}
 
-	async openTab(): Promise<void> {
-		const { workspace } = this.app;
-		let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(HUB_VIEW)[0] ?? null;
-		if (!leaf) {
-			leaf = workspace.getLeaf("tab");
-			await leaf.setViewState({ type: HUB_VIEW, active: true });
-		}
-		await workspace.revealLeaf(leaf);
-		if (leaf.view instanceof HubView) leaf.view.focusInput();
-	}
-
 	openModal(): void {
 		// 이미 떠 있으면 새로 띄우지 않는다
 		if (this.modals.size > 0) return;
@@ -104,6 +94,7 @@ export default class WordHubPlugin extends Plugin {
 	applyFilter(filter: FilterState): void {
 		this.session.filter = filter;
 		this.session.view = "list";
+		this.session.last = null;
 		this.saveSessionSoon();
 		for (const ui of this.uis) ui.reload();
 	}
@@ -126,11 +117,8 @@ export default class WordHubPlugin extends Plugin {
 		filter.axes.D.include = rec.values.D.slice();
 		filter.axes.D.mode = "any";
 		if (filter.axes.W.include.length === 0 && filter.axes.D.include.length === 0) filter.axes.O.include = rec.values.O.slice();
-		this.session.filter = filter;
-		this.session.view = "list";
-		this.saveSessionSoon();
-		await this.openTab();
-		for (const ui of this.uis) ui.reload();
+		this.applyFilter(filter);
+		this.openModal();
 	}
 
 	pickSavedView(): void {
@@ -142,20 +130,14 @@ export default class WordHubPlugin extends Plugin {
 		new ListPicker(this.app, "저장한 보기 열기", views.map((v, i) => ({ value: String(i), label: v.name })), (it) => {
 			const view = views[Number(it.value)];
 			if (!view) return;
-			this.session.filter = cloneFilter(view.filter);
-			this.session.view = "list";
-			this.saveSessionSoon();
-			void this.openTab().then(() => {
-				for (const ui of this.uis) ui.reload();
-			});
+			this.applyFilter(cloneFilter(view.filter));
+			this.openModal();
 		}).open();
 	}
 
-	/** 열려 있는 허브 탭을 다시 그린다 */
+	/** 떠 있는 허브 창을 다시 그린다 */
 	refreshViews(): void {
-		for (const leaf of this.app.workspace.getLeavesOfType(HUB_VIEW)) {
-			if (leaf.view instanceof HubView) leaf.view.reload();
-		}
+		for (const ui of this.uis) ui.reload();
 	}
 
 	/** 화면의 톱니 단추 — 큰 창이면 창을 닫고 설정을 연다 */
@@ -192,6 +174,13 @@ export default class WordHubPlugin extends Plugin {
 	private async writeSettings(): Promise<void> {
 		this.settings.lastFilter = cloneFilter(this.session.filter);
 		this.settings.sort = this.session.sort;
+		this.settings.ui = {
+			view: this.session.view,
+			healthOpen: this.session.healthOpen,
+			cross: { ...this.session.cross },
+			openGroups: Array.from(this.session.openGroups),
+			expanded: Array.from(this.session.expanded),
+		};
 		await this.saveData(this.settings);
 	}
 }

@@ -31,6 +31,12 @@ interface Shown {
 
 const STACK_MAX = 50;
 
+/** 미리보기의 모습 — 따라 들어간 길(처음 연 노트부터 지금 노트까지) */
+export interface PreviewSnapshot {
+	rowKey: string;
+	paths: string[];
+}
+
 export function stripFrontmatter(text: string): string {
 	return text.replace(/^﻿/, "").replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
 }
@@ -66,6 +72,20 @@ export class PreviewPane extends Component {
 	/** 목록에서 고른 줄의 경로 */
 	get rowKey(): string | null {
 		return (this.stack[0] ?? this.current)?.rowKey ?? null;
+	}
+
+	snapshot(): PreviewSnapshot | null {
+		if (!this.current) return null;
+		return { rowKey: this.current.rowKey, paths: [...this.stack.map((s) => s.file.path), this.current.file.path] };
+	}
+
+	/** 적어 둔 모습대로 다시 연다 — 따라 들어간 길도 되살려, Esc로 한 단계씩 나올 수 있다 */
+	restore(snap: PreviewSnapshot): void {
+		const files = snap.paths.map((p) => this.host.app.vault.getAbstractFileByPath(p)).filter((f): f is TFile => f instanceof TFile);
+		const last = files.pop();
+		if (!last) return;
+		this.stack = files.map((file) => ({ file, rowKey: snap.rowKey }));
+		void this.show({ file: last, rowKey: snap.rowKey });
 	}
 
 	/** 목록 줄을 눌렀을 때 — 따라간 링크 기록은 비운다 */

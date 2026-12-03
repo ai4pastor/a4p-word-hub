@@ -5,7 +5,7 @@ import type WordHubPlugin from "./main";
 import { NameModal } from "./name-modal";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
-import { PreviewPane } from "./preview-pane";
+import { PreviewPane, PreviewSnapshot } from "./preview-pane";
 import {
 	activeCount,
 	cloneFilter,
@@ -37,11 +37,11 @@ import { buildRecord, NoteRecord } from "./word-index";
 
 /**
  * WORD 허브 화면 — 왼쪽 필터 · 가운데 목록 · 오른쪽 미리보기.
- * 탭(ItemView)과 큰 창(Modal)이 같은 화면을 쓴다. 조건은 플러그인이 들고 있어 두 곳이 이어진다.
+ * 큰 창(HubModal)에 담긴다. 화면 상태는 플러그인이 들고 있어, 창을 닫았다 열어도 이어진다.
  */
 
 export interface HubHost {
-	kind: "tab" | "modal";
+	kind: "modal";
 	close(): void;
 }
 
@@ -59,6 +59,19 @@ export interface HubSession {
 	view: ViewKind;
 	/** 교차표의 줄 · 칸 축 */
 	cross: { row: AxisId; col: AxisId };
+	/** 창을 닫기 직전 모습 — 다시 열 때 되살린다(조건이 통째로 바뀌면 비운다) */
+	last: HubLast | null;
+}
+
+export interface HubLast {
+	listScroll: number;
+	railScroll: number;
+	viewScroll: number;
+	/** 그려 둔 줄 수 — 스크롤 자리를 되살리려면 그만큼은 그려야 한다 */
+	rendered: number;
+	cursor: string | null;
+	selected: string[];
+	preview: PreviewSnapshot | null;
 }
 
 const ISSUE_LABEL: Record<IssueKind, string> = {
@@ -153,6 +166,46 @@ export class HubUI extends Component {
 	focusInput(): void {
 		this.inputEl?.focus();
 	}
+
+	/** 창을 닫기 직전에 부른다 — 지금 모습을 적어 둔다 */
+	remember(): void {
+		if (!this.listEl || this.store.state !== "ready") return;
+		// 창이 닫히는 순간에는 화면이 이미 떼어져 스크롤 값이 0으로 읽힌다 — 움직일 때마다 적어 둔 값을 쓴다
+		this.session.last = {
+			listScroll: this.seen.list,
+			railScroll: this.seen.rail,
+			viewScroll: this.seen.view,
+			rendered: this.rendered,
+			cursor: this.cursor,
+			selected: Array.from(this.selected),
+			preview: this.preview.snapshot(),
+		};
+		this.plugin.saveSessionSoon();
+	}
+
+	/** 창을 다시 열었을 때 한 번 — 닫기 직전 모습으로 */
+	private restoreLast(): void {
+		if (this.restored) return;
+		this.restored = true;
+		const last = this.session.last;
+		if (!last) return;
+		const shown = new Set(this.sorted.map((r) => r.path));
+		this.selected = new Set(last.selected.filter((p) => shown.has(p)));
+		this.cursor = last.cursor && shown.has(last.cursor) ? last.cursor : null;
+		if (last.rendered > this.rendered) this.appendRows(last.rendered - this.rendered);
+		this.syncChecks();
+		this.syncCursor();
+		this.renderSel();
+		this.railEl.scrollTop = last.railScroll;
+		this.listEl.scrollTop = last.listScroll;
+		this.viewEl.scrollTop = last.viewScroll;
+		this.seen = { list: last.listScroll, rail: last.railScroll, view: last.viewScroll };
+		if (last.preview) this.preview.restore(last.preview);
+	}
+
+	private restored = false;
+	/** 마지막으로 본 스크롤 자리 */
+	private seen = { list: 0, rail: 0, view: 0 };
 
 	/** 방금 처리한 Esc 키 입력 — 같은 입력이 두 길(창의 단축키 · 화면의 키 처리)로 와도 한 번만 물러난다 */
 	private lastEsc: KeyboardEvent | null = null;
@@ -288,7 +341,10 @@ export class HubUI extends Component {
 			const rec = this.rowRecord(e);
 			if (rec) this.openPath(rec.path);
 		});
+		this.railEl.addEventListener("scroll", () => (this.seen.rail = this.railEl.scrollTop));
+		this.viewEl.addEventListener("scroll", () => (this.seen.view = this.viewEl.scrollTop));
 		this.listEl.addEventListener("scroll", () => {
+			this.seen.list = this.listEl.scrollTop;
 			if (this.rendered >= this.sorted.length) return;
 			if (this.listEl.scrollTop + this.listEl.clientHeight > this.listEl.scrollHeight - 600) this.appendRows(ROW_CHUNK);
 		});
@@ -314,6 +370,7 @@ export class HubUI extends Component {
 		}
 		if (this.store.state === "ready" && !force) {
 			this.refresh();
+			this.restoreLast();
 			return;
 		}
 		this.starting = true;
@@ -330,6 +387,7 @@ export class HubUI extends Component {
 			this.starting = false;
 		}
 		this.refresh();
+		this.restoreLast();
 	}
 
 	private onStoreChange(): void {
@@ -1243,6 +1301,8 @@ export class HubUI extends Component {
 		this.renderView();
 		this.renderHead();
 		this.renderSel();
+		// 다른 보기에 가 있는 동안 숨겨진 목록은 스크롤 자리를 잃는다 — 돌아오면 되돌린다
+		if (kind === "list") this.listEl.scrollTop = this.seen.list;
 	}
 
 	private renderView(): void {

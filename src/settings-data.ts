@@ -23,6 +23,16 @@ export interface HubSettings {
 	lastFilter: FilterState | null;
 	/** 이름 붙여 저장한 조건 */
 	savedViews: SavedView[];
+	/** 보던 화면 모양 — 옵시디언을 다시 켜도 그대로 */
+	ui: UiState;
+}
+
+export interface UiState {
+	view: "list" | "map" | "cross" | "board";
+	healthOpen: boolean;
+	cross: { row: AxisId; col: AxisId };
+	openGroups: string[];
+	expanded: string[];
 }
 
 export interface SavedView {
@@ -41,6 +51,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	sort: "date",
 	lastFilter: null,
 	savedViews: [],
+	ui: { view: "list", healthOpen: false, cross: { row: "O", col: "R" }, openGroups: [], expanded: [] },
 };
 
 function cloneRules(r: Record<AxisId, AxisRule>): Record<AxisId, AxisRule> {
@@ -75,6 +86,20 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		rules[axis].max = clampInt(a.max, Math.max(1, rules[axis].min), 50, rules[axis].max);
 	}
 
+	const u = (o.ui && typeof o.ui === "object" ? o.ui : {}) as Record<string, unknown>;
+	const uc = (u.cross && typeof u.cross === "object" ? u.cross : {}) as Record<string, unknown>;
+	const axisOr = (v: unknown, fallback: AxisId): AxisId => (AXES.includes(v as AxisId) ? (v as AxisId) : fallback);
+	const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 200) : []);
+	const crossRow = axisOr(uc.row, "O");
+	const crossCol = axisOr(uc.col, "R");
+	const ui: UiState = {
+		view: u.view === "map" || u.view === "cross" || u.view === "board" ? u.view : "list",
+		healthOpen: u.healthOpen === true,
+		cross: crossRow === crossCol ? { row: "O", col: "R" } : { row: crossRow, col: crossCol },
+		openGroups: strList(u.openGroups),
+		expanded: strList(u.expanded),
+	};
+
 	const exclude = Array.isArray(o.excludeFolders)
 		? Array.from(new Set(o.excludeFolders.filter((x): x is string => typeof x === "string").map(normalizeFolder).filter(Boolean)))
 		: [];
@@ -102,5 +127,6 @@ export function normalizeSettings(raw: unknown): HubSettings {
 					.filter((v) => v.name)
 					.slice(0, 50)
 			: [],
+		ui,
 	};
 }

@@ -13,12 +13,7 @@
 	font-size: var(--font-ui-small);
 }
 
-/* ── 틀: 탭 · 큰 창 ── */
-
-.workspace-leaf-content[data-type="a4p-word-hub"] .view-content.a4p-hub-view {
-	padding: 0;
-	overflow: hidden;
-}
+/* ── 틀: 큰 창 ── */
 
 .modal.a4p-hub-modal {
 	width: min(94vw, 1500px);

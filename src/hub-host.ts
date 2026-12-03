@@ -1,53 +1,11 @@
-import { App, ItemView, Modal, WorkspaceLeaf } from "obsidian";
+import { App, Modal } from "obsidian";
 import { HubUI } from "./hub-ui";
 import type WordHubPlugin from "./main";
 
-/** 같은 화면(HubUI)을 담는 두 틀 — 작업 공간 탭과 큰 창. */
+/** WORD 허브 화면(HubUI)을 담는 큰 창. 닫아도 화면 상태는 플러그인이 들고 있어, 다시 열면 닫기 직전 그대로다. */
 
-export const HUB_VIEW = "a4p-word-hub";
-
-export class HubView extends ItemView {
-	private ui: HubUI | null = null;
-
-	constructor(
-		leaf: WorkspaceLeaf,
-		private plugin: WordHubPlugin,
-	) {
-		super(leaf);
-		this.navigation = false;
-	}
-
-	getViewType(): string {
-		return HUB_VIEW;
-	}
-
-	getDisplayText(): string {
-		return "WORD 허브";
-	}
-
-	getIcon(): string {
-		return "network";
-	}
-
-	async onOpen(): Promise<void> {
-		this.contentEl.empty();
-		this.contentEl.addClass("a4p-hub-view");
-		this.ui = this.addChild(new HubUI(this.plugin, { kind: "tab", close: () => this.leaf.detach() }, this.contentEl));
-	}
-
-	async onClose(): Promise<void> {
-		if (this.ui) this.removeChild(this.ui);
-		this.ui = null;
-	}
-
-	reload(): void {
-		this.ui?.reload();
-	}
-
-	focusInput(): void {
-		this.ui?.focusInput();
-	}
-}
+/** 예전 판의 탭 종류 — 남아 있는 탭을 걷어 낼 때만 쓴다 */
+export const OLD_HUB_VIEW = "a4p-word-hub";
 
 export class HubModal extends Modal {
 	private ui: HubUI | null = null;
@@ -71,6 +29,8 @@ export class HubModal extends Modal {
 	}
 
 	onClose(): void {
+		// 닫기 직전 모습(미리보기 · 스크롤 · 고른 줄)을 적어 둔다 — 잘못 닫아도 다시 열면 그대로
+		this.ui?.remember();
 		this.ui?.unload();
 		this.ui = null;
 		this.contentEl.empty();
