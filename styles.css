@@ -352,10 +352,34 @@
 	background: transparent;
 }
 
+/* 지금 찾는 조건에 들어 있는 값 — 앞에 ✓, 배경을 조금 진하게. 테두리 두께로 나타내면 축 색(World 파랑)과 섞여 뜻이 안 보인다 */
 .a4p-hub-chip.is-on {
-	box-shadow: 0 0 0 1px var(--interactive-accent);
-	border-color: var(--interactive-accent);
+	border-color: var(--text-muted);
+	background: var(--background-modifier-hover);
 }
+
+/* ✓는 축 색을 채운 동그라미 안에 — 글자만 두면 눈에 안 띈다 */
+.a4p-hub-chip.is-on::before {
+	content: "✓";
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 1.5em;
+	height: 1.5em;
+	margin-left: -4px;
+	border-radius: 50%;
+	background: var(--hub-chip-solid, var(--interactive-accent));
+	color: var(--background-primary);
+	font-size: 0.72em;
+	font-weight: 900;
+	line-height: 1;
+}
+
+.a4p-hub-chip.is-W.is-on { --hub-chip-solid: rgb(var(--hub-w)); border-color: rgb(var(--hub-w)); background: rgba(var(--hub-w), 0.3); }
+.a4p-hub-chip.is-O.is-on { --hub-chip-solid: rgb(var(--hub-o)); border-color: rgb(var(--hub-o)); background: rgba(var(--hub-o), 0.3); }
+.a4p-hub-chip.is-R.is-on { --hub-chip-solid: rgb(var(--hub-r)); border-color: rgb(var(--hub-r)); background: rgba(var(--hub-r), 0.3); }
+.a4p-hub-chip.is-D.is-on { --hub-chip-solid: rgb(var(--hub-d)); border-color: rgb(var(--hub-d)); background: rgba(var(--hub-d), 0.3); }
 
 .a4p-hub-chip.is-off {
 	border-style: dashed;
