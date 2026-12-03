@@ -457,6 +457,64 @@ export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 18)
 	return { hits, facets, co: co.slice(0, coLimit), scanned: records.length };
 }
 
+// ── 지도 · 교차표 ─────────────────────────────────────────
+
+/** 진하기 0~4 — 0은 노트 없음. 제곱근 비례라 적은 수도 눈에 띈다 */
+export function heatLevel(count: number, max: number): number {
+	if (!count) return 0;
+	return Math.max(1, Math.min(4, Math.ceil(4 * Math.sqrt(count / Math.max(1, max)))));
+}
+
+export interface CrossTab {
+	rows: string[];
+	cols: string[];
+	/** crossKey(줄, 칸) → 노트 수 */
+	cells: Map<string, number>;
+	rowTotal: Map<string, number>;
+	colTotal: Map<string, number>;
+	max: number;
+}
+
+export function crossKey(row: string, col: string): string {
+	return `${row}\n${col}`;
+}
+
+/**
+ * 두 축을 가로세로로 — 줄 값과 칸 값을 함께 가진 노트 수. 값이 없는 노트는 EMPTY 줄 · 칸에 센다.
+ * 순서는 PKM 폴더의 값 순서(D는 많이 쓰인 순), 값 노트가 없는 값은 그 뒤, EMPTY는 맨 끝.
+ */
+export function crossTab(hits: NoteRecord[], rowAxis: AxisId, colAxis: AxisId, tax: Taxonomy): CrossTab {
+	const cells = new Map<string, number>();
+	const rowTotal = new Map<string, number>();
+	const colTotal = new Map<string, number>();
+	const of = (rec: NoteRecord, axis: AxisId): string[] => (rec.values[axis].length > 0 ? rec.values[axis] : [EMPTY]);
+	let max = 0;
+	for (const rec of hits) {
+		const rs = of(rec, rowAxis);
+		const cs = of(rec, colAxis);
+		for (const r of rs) bump(rowTotal, r);
+		for (const c of cs) bump(colTotal, c);
+		for (const r of rs) {
+			for (const c of cs) {
+				const k = crossKey(r, c);
+				const n = (cells.get(k) ?? 0) + 1;
+				cells.set(k, n);
+				if (n > max) max = n;
+			}
+		}
+	}
+	const order = (axis: AxisId, totals: Map<string, number>): string[] => {
+		const known = tax.entries[axis].map((e) => e.value).filter((v) => totals.has(v));
+		if (axis === "D") known.sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || compareKo(a, b));
+		const seen = new Set(known);
+		const rest = Array.from(totals.keys())
+			.filter((v) => v !== EMPTY && !seen.has(v))
+			.sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || compareKo(a, b));
+		return [...known, ...rest, ...(totals.has(EMPTY) ? [EMPTY] : [])];
+	};
+	return { rows: order(rowAxis, rowTotal), cols: order(colAxis, colTotal), cells, rowTotal, colTotal, max };
+}
+
 // ── 정렬 ─────────────────────────────────────────────────
 
 export type SortKey = "date" | "name" | "mtime";

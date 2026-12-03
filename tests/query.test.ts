@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
 	compileFilter,
+	crossKey,
+	crossTab,
 	describeFilter,
 	EMPTY,
 	emptyFilter,
 	FilterState,
 	healthSummary,
+	heatLevel,
 	isEmptyFilter,
 	issuesOf,
 	normalizeFilter,
@@ -166,6 +169,37 @@ describe("정렬", () => {
 		expect(names.slice(0, 3)).toEqual(["261129_청_거울", "261122_청_성경", "261101_대_은혜"]);
 		// 이름순은 앞머리 날짜를 뗀 제목으로 — 「대_은혜」가 「속죄론 정리」보다 앞
 		expect(sortHits(r.hits, "name")[0].name).toBe("261101_대_은혜");
+	});
+});
+
+describe("지도 · 교차표", () => {
+	it("진하기 — 0은 0, 조금이라도 있으면 1 이상, 가장 많은 값이 4", () => {
+		expect(heatLevel(0, 100)).toBe(0);
+		expect(heatLevel(1, 900)).toBe(1);
+		expect(heatLevel(100, 900)).toBe(2);
+		expect(heatLevel(900, 900)).toBe(4);
+		expect(heatLevel(3, 0)).toBe(4);
+	});
+
+	it("두 축을 가로세로로 — 값이 없는 노트는 따로 센다", () => {
+		const t = crossTab(notes, "O", "R", tax);
+		expect(t.rows).toEqual(["🏷️ 설교", "🏷️ 연구", "🏷️ 참고자료", EMPTY]);
+		expect(t.cols).toEqual(["📝입력", "📝작업", "📝완료", EMPTY]);
+		expect(t.cells.get(crossKey("🏷️ 설교", "📝완료"))).toBe(3);
+		expect(t.cells.get(crossKey("🏷️ 설교", "📝입력"))).toBe(1);
+		expect(t.cells.get(crossKey("🏷️ 참고자료", "📝입력"))).toBe(1);
+		expect(t.cells.get(crossKey("🏷️ 연구", EMPTY))).toBe(1);
+		expect(t.cells.get(crossKey(EMPTY, EMPTY))).toBe(1);
+		expect(t.rowTotal.get("🏷️ 설교")).toBe(5);
+		expect(t.colTotal.get("📝완료")).toBe(3);
+		expect(t.max).toBe(3);
+	});
+
+	it("D는 많이 쓰인 순", () => {
+		const t = crossTab(notes, "D", "W", tax);
+		expect(t.rows[0]).toBe("🔖십자가");
+		expect(t.rowTotal.get("🔖십자가")).toBe(5);
+		expect(t.cells.get(crossKey("🔖십자가", W201))).toBe(2);
 	});
 });
 

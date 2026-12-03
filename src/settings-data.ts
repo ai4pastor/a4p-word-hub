@@ -21,6 +21,13 @@ export interface HubSettings {
 	sort: SortKey;
 	/** 마지막에 보던 조건 — 다시 열면 그대로 */
 	lastFilter: FilterState | null;
+	/** 이름 붙여 저장한 조건 */
+	savedViews: SavedView[];
+}
+
+export interface SavedView {
+	name: string;
+	filter: FilterState;
 }
 
 export const DEFAULT_SETTINGS: HubSettings = {
@@ -33,6 +40,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	lockValues: false,
 	sort: "date",
 	lastFilter: null,
+	savedViews: [],
 };
 
 function cloneRules(r: Record<AxisId, AxisRule>): Record<AxisId, AxisRule> {
@@ -87,5 +95,12 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		lockValues: o.lockValues === true,
 		sort: o.sort === "name" || o.sort === "mtime" ? o.sort : "date",
 		lastFilter: o.lastFilter ? normalizeFilter(o.lastFilter) : null,
+		savedViews: Array.isArray(o.savedViews)
+			? o.savedViews
+					.filter((v): v is { name: string; filter: unknown } => !!v && typeof v === "object" && typeof (v as { name?: unknown }).name === "string")
+					.map((v) => ({ name: v.name.trim(), filter: normalizeFilter(v.filter) }))
+					.filter((v) => v.name)
+					.slice(0, 50)
+			: [],
 	};
 }

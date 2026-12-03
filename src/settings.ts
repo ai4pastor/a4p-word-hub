@@ -21,6 +21,7 @@ export class HubSettingTab extends PluginSettingTab {
 
 		this.pkmSection(containerEl);
 		this.excludeSection(containerEl);
+		this.valuesSection(containerEl);
 		this.namesSection(containerEl);
 	}
 
@@ -190,6 +191,24 @@ export class HubSettingTab extends PluginSettingTab {
 			)
 			.settingEl.addClass("a4p-hub-addfolder");
 		el.appendChild(status);
+	}
+
+	// ── 값 관리 ────────────────────────────────────────────
+
+	private valuesSection(el: HTMLElement): void {
+		new Setting(el).setName("값 관리").setHeading();
+		new Setting(el)
+			.setName("값 관리 잠금")
+			.setDesc(
+				"켜면 허브에서 값 자체를 바꾸는 일(새 값 만들기 · 값 이름 바꾸기 · 다른 값에 합치기)을 막습니다. 값 목록의 정본을 따로 관리하는 볼트에서 켜 두세요. 노트 하나하나의 값을 고치는 일은 그대로 할 수 있습니다.",
+			)
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.lockValues).onChange(async (v) => {
+					this.plugin.settings.lockValues = v;
+					await this.plugin.saveSettings(false);
+					this.plugin.refreshViews();
+				}),
+			);
 	}
 
 	// ── 이름 ──────────────────────────────────────────────

@@ -1,8 +1,9 @@
-import { Notice, Plugin, WorkspaceLeaf } from "obsidian";
+import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { HUB_VIEW, HubModal, HubView } from "./hub-host";
 import { HubActions } from "./hub-actions";
 import type { HubHost, HubSession, HubUI } from "./hub-ui";
-import { cloneFilter, emptyFilter } from "./query";
+import { ListPicker } from "./picker";
+import { cloneFilter, emptyFilter, FilterState } from "./query";
 import { HubSettingTab } from "./settings";
 import { HubSettings, normalizeSettings } from "./settings-data";
 import { HubStore } from "./store";
@@ -36,6 +37,8 @@ export default class WordHubPlugin extends Plugin {
 			openGroups: new Set(),
 			expanded: new Set(),
 			healthOpen: false,
+			view: "list",
+			cross: { row: "O", col: "R" },
 		};
 		this.store = new HubStore(this.app, () => this.settings);
 		this.writer = new HubWriter(this);
@@ -48,6 +51,8 @@ export default class WordHubPlugin extends Plugin {
 		this.addCommand({ id: "open-tab", name: "WORD 허브 열기 (탭)", callback: () => void this.openTab() });
 		this.addCommand({ id: "open-modal", name: "WORD 허브 큰 창으로 열기", callback: () => this.openModal() });
 		this.addCommand({ id: "undo-last", name: "WORD 허브 — 마지막으로 고친 것 되돌리기", callback: () => void this.actions.undo() });
+		this.addCommand({ id: "open-from-note", name: "지금 노트의 WORD 값으로 허브 열기", callback: () => void this.openFromNote() });
+		this.addCommand({ id: "open-saved-view", name: "저장한 보기 열기", callback: () => this.pickSavedView() });
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
@@ -93,6 +98,57 @@ export default class WordHubPlugin extends Plugin {
 		const modal: HubModal = new HubModal(this.app, this, () => this.modals.delete(modal));
 		this.modals.add(modal);
 		modal.open();
+	}
+
+	/** 조건을 통째로 바꾸고 화면에 반영한다(저장한 보기 · 「지금 노트에서」) */
+	applyFilter(filter: FilterState): void {
+		this.session.filter = filter;
+		this.session.view = "list";
+		this.saveSessionSoon();
+		for (const ui of this.uis) ui.reload();
+	}
+
+	/** 지금 연 노트와 같은 영역에서, 같은 주제를 하나라도 가진 노트를 모은다 */
+	async openFromNote(): Promise<void> {
+		const file = this.app.workspace.getActiveFile();
+		if (!(file instanceof TFile) || file.extension !== "md") {
+			this.notice("노트를 연 상태에서 실행해 주세요.");
+			return;
+		}
+		await this.store.ensureReady();
+		const rec = this.store.index.get(file.path.normalize("NFC"));
+		if (!rec || !rec.anyWord) {
+			this.notice("이 노트에는 WORD 값이 없습니다(또는 빼고 보는 폴더의 노트입니다).");
+			return;
+		}
+		const filter = emptyFilter();
+		filter.axes.W.include = rec.values.W.slice();
+		filter.axes.D.include = rec.values.D.slice();
+		filter.axes.D.mode = "any";
+		if (filter.axes.W.include.length === 0 && filter.axes.D.include.length === 0) filter.axes.O.include = rec.values.O.slice();
+		this.session.filter = filter;
+		this.session.view = "list";
+		this.saveSessionSoon();
+		await this.openTab();
+		for (const ui of this.uis) ui.reload();
+	}
+
+	pickSavedView(): void {
+		const views = this.settings.savedViews;
+		if (views.length === 0) {
+			this.notice("저장한 보기가 없습니다 — 허브의 책갈피 단추에서 지금 조건을 저장할 수 있습니다.");
+			return;
+		}
+		new ListPicker(this.app, "저장한 보기 열기", views.map((v, i) => ({ value: String(i), label: v.name })), (it) => {
+			const view = views[Number(it.value)];
+			if (!view) return;
+			this.session.filter = cloneFilter(view.filter);
+			this.session.view = "list";
+			this.saveSessionSoon();
+			void this.openTab().then(() => {
+				for (const ui of this.uis) ui.reload();
+			});
+		}).open();
 	}
 
 	/** 열려 있는 허브 탭을 다시 그린다 */

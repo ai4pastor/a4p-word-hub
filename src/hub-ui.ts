@@ -1,12 +1,16 @@
 import { Component, Menu, setIcon, TFile } from "obsidian";
 import { EditOp } from "./edit";
+import { renderBoard, renderCross, renderMap, VIEW_LABEL, ViewContext, ViewKind } from "./hub-views";
 import type WordHubPlugin from "./main";
+import { NameModal } from "./name-modal";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
 import { PreviewPane } from "./preview-pane";
 import {
 	activeCount,
+	cloneFilter,
 	compileFilter,
+	describeFilter,
 	EMPTY,
 	emptyFilter,
 	FilterState,
@@ -51,6 +55,10 @@ export interface HubSession {
 	expanded: Set<string>;
 	/** 점검 카드를 펼쳐 두었는가 */
 	healthOpen: boolean;
+	/** 지금 보기 — 목록 · 지도 · 교차표 · 흐름 */
+	view: ViewKind;
+	/** 교차표의 줄 · 칸 축 */
+	cross: { row: AxisId; col: AxisId };
 }
 
 const ISSUE_LABEL: Record<IssueKind, string> = {
@@ -80,6 +88,8 @@ export class HubUI extends Component {
 	private coEl!: HTMLElement;
 	private healthEl!: HTMLElement;
 	private listEl!: HTMLElement;
+	private viewEl!: HTMLElement;
+	private segEl!: HTMLElement;
 	private selEl!: HTMLElement;
 	private undoBtn!: HTMLButtonElement;
 	private healthBtn!: HTMLButtonElement;
@@ -165,6 +175,7 @@ export class HubUI extends Component {
 
 	private build(): void {
 		this.rootEl = this.parentEl.createDiv({ cls: `a4p-hub is-${this.host.kind}` });
+		this.rootEl.dataset.view = "list";
 
 		const top = this.rootEl.createDiv({ cls: "a4p-hub-top" });
 		const railBtn = top.createEl("button", { cls: "a4p-hub-icon a4p-hub-railbtn" });
@@ -187,6 +198,18 @@ export class HubUI extends Component {
 			this.listEl.scrollTop = 0;
 			this.refresh();
 		});
+
+		this.segEl = top.createDiv({ cls: "a4p-hub-seg" });
+		for (const kind of Object.keys(VIEW_LABEL) as ViewKind[]) {
+			const b = this.segEl.createEl("button", { cls: "a4p-hub-segbtn", text: VIEW_LABEL[kind] });
+			b.dataset.view = kind;
+			b.addEventListener("click", () => this.setView(kind));
+		}
+
+		const viewsBtn = top.createEl("button", { cls: "a4p-hub-icon" });
+		setIcon(viewsBtn, "bookmark");
+		viewsBtn.title = "저장한 보기 — 자주 쓰는 조건에 이름 붙여 두기";
+		viewsBtn.addEventListener("click", (e) => this.viewsMenu(e));
 
 		this.healthBtn = top.createEl("button", { cls: "a4p-hub-textbtn", text: "점검" });
 		this.healthBtn.title = "흐트러진 값을 모아 보기 — 링크가 아닌 글 · 없는 값 · 개수 넘침 · 빈 칸";
@@ -217,6 +240,7 @@ export class HubUI extends Component {
 		this.healthEl = mid.createDiv({ cls: "a4p-hub-health" });
 		this.listEl = mid.createDiv({ cls: "a4p-hub-list" });
 		this.listEl.tabIndex = 0;
+		this.viewEl = mid.createDiv({ cls: "a4p-hub-viewbox" });
 		this.selEl = mid.createDiv({ cls: "a4p-hub-selbar" });
 		this.previewEl = body.createDiv({ cls: "a4p-hub-preview" });
 
@@ -299,6 +323,8 @@ export class HubUI extends Component {
 		this.coEl.empty();
 		this.healthEl.empty();
 		this.selEl.empty();
+		this.viewEl.empty();
+		this.rootEl.dataset.view = "list";
 		this.listEl.empty();
 		this.listEl.createDiv({ cls: "a4p-hub-empty", text });
 	}
@@ -342,6 +368,7 @@ export class HubUI extends Component {
 		this.renderHealth();
 		this.renderList(keepScroll ? before : 0);
 		this.renderSel();
+		this.renderView();
 		this.railEl.scrollTop = railTop;
 		if (keepScroll) this.listEl.scrollTop = listTop;
 	}
@@ -396,6 +423,11 @@ export class HubUI extends Component {
 		const head = sec.createDiv({ cls: "a4p-hub-ax-head" });
 		head.createSpan({ cls: "a4p-hub-ax-name", text: `${AXIS_ICON[axis]} ${this.axisName(axis)}` });
 		head.createSpan({ cls: "a4p-hub-ax-kor", text: AXIS_KOR[axis] });
+		if (!this.plugin.actions.locked) {
+			const add = head.createEl("button", { cls: "a4p-hub-mode a4p-hub-newval", text: "+" });
+			add.title = `새 ${this.axisName(axis)} 값 만들기 — PKM 폴더에 값 노트를 만듭니다`;
+			add.addEventListener("click", () => this.plugin.actions.createValue(axis));
+		}
 		if (axis === "D" || filter.include.length > 1) {
 			const mode = head.createEl("button", { cls: "a4p-hub-mode", text: filter.mode === "all" ? "모두" : "또는" });
 			mode.title = filter.mode === "all" ? "고른 값을 모두 가진 노트 — 누르면 「또는」으로" : "고른 값 중 하나라도 가진 노트 — 누르면 「모두」로";
@@ -431,6 +463,7 @@ export class HubUI extends Component {
 					this.refresh(true);
 				});
 				g.createSpan({ cls: "a4p-hub-fv-label", text: group });
+				this.moreBtn(g, axis, group);
 				g.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
 				g.title = "누르면 이 영역 전체 · ▸를 누르면 펼치기 · ⌥+누르면 빼고 보기";
 				this.bindValue(g, axis, group);
@@ -484,9 +517,56 @@ export class HubUI extends Component {
 		el.toggleClass("is-on", filter.include.includes(value));
 		el.toggleClass("is-off", filter.exclude.includes(value));
 		el.createSpan({ cls: "a4p-hub-fv-label", text: label });
+		if (value !== EMPTY) this.moreBtn(el, axis, value);
 		el.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
 		el.title = extra === "is-unknown" ? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기" : "누르면 고르기 · ⌥+누르면 빼고 보기";
 		this.bindValue(el, axis, value);
+	}
+
+	/** 값 줄의 「⋯」 — 값 노트 보기 · 이름 바꾸기 · 합치기 */
+	private moreBtn(row: HTMLElement, axis: AxisId, value: string): void {
+		const btn = row.createSpan({ cls: "a4p-hub-fv-more", text: "⋯" });
+		btn.title = "이 값으로 할 일";
+		btn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.valueMenu(e, axis, value);
+		});
+	}
+
+	private valueMenu(e: MouseEvent, axis: AxisId, value: string): void {
+		const actions = this.plugin.actions;
+		const entry = findEntry(this.store.taxonomy, value);
+		const known = !!entry && entry.axis === axis;
+		const note = entry?.path ? this.app.vault.getAbstractFileByPath(entry.path) : null;
+		const users = entry?.isGroup ? 0 : actions.usersOf(axis, value).length;
+		const menu = new Menu().setUseNativeMenu(false);
+		if (note instanceof TFile) {
+			menu.addItem((it) => it.setTitle("값 노트 보기").setIcon("file-text").onClick(() => this.preview.open(note)));
+		}
+		menu.addItem((it) => it.setTitle("이 값만 보기").setIcon("filter").onClick(() => this.mutate((f) => {
+			f.axes[axis].include = [value];
+			f.axes[axis].exclude = [];
+		})));
+		menu.addItem((it) => it.setTitle("빼고 보기").setIcon("filter-x").onClick(() => this.mutate((f) => toggleExclude(f, axis, value))));
+		menu.addSeparator();
+		if (actions.locked) {
+			menu.addItem((it) => it.setTitle("값 관리가 잠겨 있습니다 (설정에서 풀기)").setIcon("lock").setDisabled(true));
+		} else if (known && entry) {
+			menu.addItem((it) => it.setTitle("이름 바꾸기…").setIcon("pencil").onClick(() => actions.renameValue(entry)));
+			if (!entry.isGroup) {
+				menu.addItem((it) =>
+					it
+						.setTitle(users > 0 ? `다른 값에 합치기… (노트 ${users.toLocaleString()}개)` : "다른 값에 합치기… (쓰는 노트 없음)")
+						.setIcon("merge")
+						.setDisabled(users === 0)
+						.onClick(() => actions.mergeValue(axis, value)),
+				);
+			}
+		} else {
+			menu.addItem((it) => it.setTitle(`다른 값으로 한 번에 바꾸기… (노트 ${users.toLocaleString()}개)`).setIcon("merge").onClick(() => actions.mergeValue(axis, value)));
+			menu.addItem((it) => it.setTitle("이 이름으로 값 노트 만들기…").setIcon("plus").onClick(() => actions.createValue(axis, value)));
+		}
+		menu.showAtMouseEvent(e);
 	}
 
 	private bindValue(el: HTMLElement, axis: AxisId, value: string): void {
@@ -926,7 +1006,7 @@ export class HubUI extends Component {
 		const el = this.selEl;
 		el.empty();
 		this.rootEl.toggleClass("is-selecting", this.selected.size > 0);
-		if (this.selected.size === 0) return;
+		if (this.selected.size === 0 || this.session.view !== "list") return;
 		const actions = this.plugin.actions;
 		const recs = () => this.selectedRecords();
 		el.createEl("strong", { text: `${this.selected.size.toLocaleString()}개 고름` });
@@ -963,6 +1043,131 @@ export class HubUI extends Component {
 		this.undoBtn.disabled = !last;
 		this.undoBtn.toggleClass("is-off", !last);
 		this.undoBtn.title = last ? `되돌리기 — ${last.label} (노트 ${last.items.length.toLocaleString()}개)` : "되돌릴 작업이 없습니다";
+	}
+
+	// ── 보기 전환: 목록 · 지도 · 교차표 · 흐름 ───────────────
+
+	private setView(kind: ViewKind): void {
+		if (this.session.view === kind) return;
+		this.session.view = kind;
+		this.renderView();
+		this.renderSel();
+	}
+
+	private renderView(): void {
+		const kind = this.session.view;
+		this.rootEl.dataset.view = kind;
+		this.segEl.querySelectorAll<HTMLElement>(".a4p-hub-segbtn").forEach((b) => b.toggleClass("is-on", b.dataset.view === kind));
+		const el = this.viewEl;
+		const top = el.scrollTop;
+		el.className = "a4p-hub-viewbox";
+		if (kind === "list" || !this.result) {
+			el.empty();
+			return;
+		}
+		const ctx = this.viewContext(this.result);
+		if (kind === "map") renderMap(el, ctx);
+		else if (kind === "cross") renderCross(el, ctx);
+		else renderBoard(el, ctx);
+		el.scrollTop = top;
+	}
+
+	private viewContext(result: QueryResult): ViewContext {
+		const session = this.session;
+		return {
+			tax: this.store.taxonomy,
+			result,
+			sorted: this.sorted,
+			filter: session.filter,
+			axisName: (axis) => this.axisName(axis),
+			toggleValue: (axis, value) => this.mutate((f) => toggleInclude(f, axis, value)),
+			pickPair: (rowAxis, row, colAxis, col) => {
+				session.view = "list";
+				this.mutate((f) => {
+					f.axes[rowAxis].include = [row];
+					f.axes[rowAxis].exclude = [];
+					f.axes[colAxis].include = [col];
+					f.axes[colAxis].exclude = [];
+				});
+			},
+			showList: (axis, value) => {
+				session.view = "list";
+				this.mutate((f) => {
+					f.axes[axis].include = [value];
+					f.axes[axis].exclude = [];
+				});
+			},
+			openPreview: (path) => {
+				const file = this.app.vault.getAbstractFileByPath(path);
+				if (file instanceof TFile) this.preview.open(file);
+			},
+			setRoute: (path, value) => void this.plugin.actions.now(path, [{ kind: "set", axis: "R", value }], `단계 → ${value}`),
+			isExpanded: (key) => session.expanded.has(key),
+			toggleExpanded: (key) => {
+				if (session.expanded.has(key)) session.expanded.delete(key);
+				else session.expanded.add(key);
+				this.renderView();
+			},
+			cross: session.cross,
+			setCross: (row, col) => {
+				session.cross = { row, col };
+				this.renderView();
+			},
+		};
+	}
+
+	// ── 저장한 보기 ────────────────────────────────────────
+
+	private viewsMenu(e: MouseEvent): void {
+		const settings = this.plugin.settings;
+		const menu = new Menu().setUseNativeMenu(false);
+		for (const v of settings.savedViews) {
+			menu.addItem((it) =>
+				it
+					.setTitle(v.name)
+					.setIcon("bookmark")
+					.onClick(() => this.plugin.applyFilter(cloneFilter(v.filter))),
+			);
+		}
+		if (settings.savedViews.length === 0) menu.addItem((it) => it.setTitle("저장한 보기가 없습니다").setDisabled(true));
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle("지금 조건을 저장…")
+				.setIcon("plus")
+				.setDisabled(isEmptyFilter(this.session.filter))
+				.onClick(() => this.saveView()),
+		);
+		for (const v of settings.savedViews) {
+			menu.addItem((it) =>
+				it
+					.setTitle(`빼기: ${v.name}`)
+					.setIcon("x")
+					.onClick(async () => {
+						settings.savedViews = settings.savedViews.filter((x) => x !== v);
+						await this.plugin.saveSettings(false);
+						this.plugin.notice(`저장한 보기에서 뺐습니다: ${v.name}`);
+					}),
+			);
+		}
+		menu.showAtMouseEvent(e);
+	}
+
+	private saveView(): void {
+		const settings = this.plugin.settings;
+		const filter = cloneFilter(this.session.filter);
+		new NameModal(this.app, {
+			title: "지금 조건을 저장",
+			lines: ["이름을 붙여 두면 책갈피 단추나 명령 「저장한 보기 열기」로 다시 부를 수 있습니다."],
+			initial: describeFilter(filter, this.store.taxonomy).slice(0, 60),
+			cta: "저장",
+			validate: (name) => (!name ? "이름을 적어 주세요." : settings.savedViews.some((v) => v.name === name) ? "같은 이름의 보기가 이미 있습니다." : null),
+			onSubmit: async (name) => {
+				settings.savedViews = [...settings.savedViews, { name, filter }];
+				await this.plugin.saveSettings(false);
+				this.plugin.notice(`보기를 저장했습니다: ${name}`);
+			},
+		}).open();
 	}
 
 	// ── 점검 ──────────────────────────────────────────────
@@ -1124,6 +1329,7 @@ export class HubUI extends Component {
 			return;
 		}
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+			if (this.session.view !== "list") return;
 			e.preventDefault();
 			this.move(e.key === "ArrowDown" ? 1 : -1);
 			return;

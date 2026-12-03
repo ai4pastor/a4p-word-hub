@@ -950,3 +950,465 @@
 	justify-content: flex-end;
 	gap: 8px;
 }
+
+/* ── 보기 전환 ── */
+
+.a4p-hub-seg {
+	display: flex;
+	flex-shrink: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	overflow: hidden;
+}
+
+.a4p-hub .a4p-hub-seg button.a4p-hub-segbtn {
+	height: 30px;
+	padding: 0 11px;
+	border: 0;
+	border-right: 1px solid var(--background-modifier-border);
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.a4p-hub .a4p-hub-seg button.a4p-hub-segbtn:last-child {
+	border-right: 0;
+}
+
+.a4p-hub .a4p-hub-seg button.a4p-hub-segbtn.is-on {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-viewbox {
+	display: none;
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 12px 14px 24px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.a4p-hub[data-view="map"] .a4p-hub-list,
+.a4p-hub[data-view="cross"] .a4p-hub-list,
+.a4p-hub[data-view="board"] .a4p-hub-list {
+	display: none;
+}
+
+.a4p-hub[data-view="map"] .a4p-hub-viewbox,
+.a4p-hub[data-view="cross"] .a4p-hub-viewbox,
+.a4p-hub[data-view="board"] .a4p-hub-viewbox {
+	display: block;
+}
+
+/* ── 지도 ── */
+
+.a4p-hub-map-sec {
+	margin-bottom: 18px;
+}
+
+.a4p-hub-map-title {
+	margin-bottom: 8px;
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-map-title.is-W { color: rgb(var(--hub-w)); }
+.a4p-hub-map-title.is-O { color: rgb(var(--hub-o)); }
+.a4p-hub-map-title.is-R { color: rgb(var(--hub-r)); }
+.a4p-hub-map-title.is-D { color: rgb(var(--hub-d)); }
+
+.a4p-hub-map-row {
+	display: grid;
+	grid-template-columns: 170px minmax(0, 1fr);
+	align-items: center;
+	gap: 10px;
+	margin: 5px 0;
+}
+
+.a4p-hub-map-group {
+	display: flex;
+	justify-content: space-between;
+	gap: 6px;
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-map-group > span:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-map-total {
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.a4p-hub-cells {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell {
+	position: relative;
+	isolation: isolate;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	min-width: 46px;
+	height: 38px;
+	padding: 2px 6px;
+	overflow: hidden;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	box-shadow: none;
+	background: transparent;
+	color: var(--text-normal);
+	line-height: 1.1;
+	cursor: pointer;
+}
+
+.a4p-hub .a4p-hub-cells.is-wide button.a4p-hub-cell {
+	padding: 2px 10px;
+}
+
+.a4p-hub-cell::before,
+.a4p-hub-swatch::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: var(--interactive-accent);
+	opacity: 0;
+}
+
+.a4p-hub .is-l1::before { opacity: 0.18; }
+.a4p-hub .is-l2::before { opacity: 0.38; }
+.a4p-hub .is-l3::before { opacity: 0.65; }
+.a4p-hub .is-l4::before { opacity: 0.92; }
+
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l0 {
+	border-style: dashed;
+	color: var(--text-faint);
+}
+
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l3,
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l4 {
+	border-color: transparent;
+	color: var(--text-on-accent);
+}
+
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-on {
+	outline: 2px solid var(--text-accent);
+	outline-offset: 1px;
+}
+
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-off {
+	outline: 2px dashed var(--text-error);
+	outline-offset: 1px;
+}
+
+.a4p-hub-cell-name {
+	max-width: 110px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--font-medium);
+}
+
+.a4p-hub-cell-n {
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.8;
+}
+
+.a4p-hub-legend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-swatch {
+	position: relative;
+	isolation: isolate;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 34px;
+	height: 20px;
+	padding: 0 6px;
+	overflow: hidden;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+}
+
+.a4p-hub-swatch.is-l0 { border-style: dashed; }
+.a4p-hub-swatch.is-l4 { color: var(--text-on-accent); }
+
+.a4p-hub-legend-note {
+	margin-left: 8px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* ── 교차표 ── */
+
+.a4p-hub-cross-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.a4p-hub-cross-label {
+	color: var(--text-muted);
+}
+
+.a4p-hub-cross-wrap {
+	overflow-x: auto;
+}
+
+.a4p-hub-cross-table {
+	border-collapse: separate;
+	border-spacing: 3px;
+}
+
+.a4p-hub-cross-table th {
+	padding: 4px 8px;
+	font-weight: var(--font-medium);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.a4p-hub-cross-table th:hover {
+	color: var(--text-accent);
+}
+
+.a4p-hub-cross-corner {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	text-align: left;
+	cursor: default !important;
+}
+
+.a4p-hub-cross-col {
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: right;
+	color: var(--text-muted);
+}
+
+.a4p-hub-cross-row {
+	max-width: 220px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: left;
+}
+
+.a4p-hub-cross-cell {
+	position: relative;
+	isolation: isolate;
+	min-width: 56px;
+	padding: 6px 10px;
+	border-radius: var(--radius-s);
+	border: 1px dashed var(--background-modifier-border);
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.a4p-hub-cross-cell::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: var(--radius-s);
+	background: var(--interactive-accent);
+	opacity: 0;
+}
+
+.a4p-hub-cross-cell:not(.is-l0) {
+	border-style: solid;
+	border-color: transparent;
+	cursor: pointer;
+}
+
+.a4p-hub-cross-cell.is-l3,
+.a4p-hub-cross-cell.is-l4 {
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-cross-cell:not(.is-l0):hover {
+	outline: 2px solid var(--text-accent);
+}
+
+.a4p-hub-cross-sum {
+	padding: 4px 8px;
+	color: var(--text-faint);
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	cursor: default !important;
+}
+
+.a4p-hub-cross-foot {
+	display: flex;
+	gap: 10px;
+	margin-top: 10px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* ── 흐름 ── */
+
+.a4p-hub-viewbox.a4p-hub-board {
+	overflow: hidden;
+	padding-bottom: 12px;
+}
+
+.a4p-hub[data-view="board"] .a4p-hub-viewbox {
+	display: flex;
+}
+
+.a4p-hub-board-cols {
+	display: flex;
+	gap: 10px;
+	flex: 1;
+	min-height: 0;
+	overflow-x: auto;
+}
+
+.a4p-hub-col {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0;
+	min-width: 170px;
+	min-height: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+}
+
+.a4p-hub-col.is-drop {
+	border-color: var(--interactive-accent);
+	box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+
+.a4p-hub-col.is-none,
+.a4p-hub-col.is-unknown {
+	border-style: dashed;
+	background: transparent;
+}
+
+.a4p-hub-col-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	font-weight: var(--font-semibold);
+	flex-shrink: 0;
+}
+
+.a4p-hub-col-n {
+	color: var(--text-faint);
+	font-weight: var(--font-normal);
+	font-variant-numeric: tabular-nums;
+}
+
+.a4p-hub-col-cards {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 8px;
+}
+
+.a4p-hub-card2 {
+	margin-bottom: 6px;
+	padding: 7px 9px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-primary);
+	cursor: grab;
+}
+
+.a4p-hub-card2:hover {
+	border-color: var(--interactive-accent);
+}
+
+.a4p-hub-card2.is-dragging {
+	opacity: 0.45;
+}
+
+.a4p-hub-card2-title {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	line-height: 1.4;
+}
+
+.a4p-hub-card2-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 4px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ── 값 줄의 ⋯ · 새 값 만들기 · 이름 창 ── */
+
+.a4p-hub-fv-more {
+	display: none;
+	padding: 0 4px;
+	border-radius: var(--radius-s);
+	color: var(--text-muted);
+	line-height: 1;
+}
+
+.a4p-hub-fv:hover .a4p-hub-fv-more {
+	display: inline;
+}
+
+.a4p-hub-fv-more:hover {
+	background: var(--background-modifier-border);
+	color: var(--text-normal);
+}
+
+.a4p-hub button.a4p-hub-newval {
+	width: 20px;
+	padding: 0;
+}
+
+.modal.a4p-hub-name {
+	width: min(92vw, 520px);
+}
+
+.a4p-hub-name-line {
+	margin: 0 0 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.6;
+}
+
+.modal.a4p-hub-name input.a4p-hub-name-input {
+	width: 100%;
+	margin-top: 8px;
+}
+
+.a4p-hub-name-status {
+	min-height: 1.6em;
+	margin: 6px 0 10px;
+	color: var(--text-error);
+	font-size: var(--font-ui-smaller);
+}
