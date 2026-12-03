@@ -1412,3 +1412,86 @@
 	color: var(--text-error);
 	font-size: var(--font-ui-smaller);
 }
+
+/* ── 미리보기 본문의 제목 크기 — 좁은 칸에서 본문과 너무 벌어지지 않게 ── */
+
+.a4p-hub .a4p-hub-pv-body {
+	--h1-size: 1.28em;
+	--h2-size: 1.18em;
+	--h3-size: 1.1em;
+	--h4-size: 1.04em;
+	--h5-size: 1em;
+	--h6-size: 1em;
+	--heading-spacing: 1.4em;
+}
+
+.a4p-hub .a4p-hub-pv-body h1 { font-size: 1.28em; }
+.a4p-hub .a4p-hub-pv-body h2 { font-size: 1.18em; }
+.a4p-hub .a4p-hub-pv-body h3 { font-size: 1.1em; }
+.a4p-hub .a4p-hub-pv-body h4 { font-size: 1.04em; }
+.a4p-hub .a4p-hub-pv-body h5,
+.a4p-hub .a4p-hub-pv-body h6 { font-size: 1em; }
+
+.a4p-hub .a4p-hub-pv-body h1,
+.a4p-hub .a4p-hub-pv-body h2,
+.a4p-hub .a4p-hub-pv-body h3,
+.a4p-hub .a4p-hub-pv-body h4,
+.a4p-hub .a4p-hub-pv-body h5,
+.a4p-hub .a4p-hub-pv-body h6 {
+	margin: 1.3em 0 0.45em;
+	line-height: 1.4;
+}
+
+.a4p-hub .a4p-hub-pv-body > :first-child,
+.a4p-hub .a4p-hub-pv-body > div:first-child > :first-child {
+	margin-top: 0;
+}
+
+/* ── 목록 밖 값 접는 줄 ── */
+
+.a4p-hub-fold {
+	padding: 3px 7px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	cursor: pointer;
+}
+
+.a4p-hub-fold:hover {
+	color: var(--text-normal);
+}
+
+/* ── 좁은 폭 다듬기 — 찾기 칸은 한 줄을 다 쓰고, 단추는 다음 줄로 ── */
+
+.a4p-hub-top {
+	flex-wrap: wrap;
+}
+
+.a4p-hub.is-narrow .a4p-hub-top input.a4p-hub-q {
+	flex: 1 1 100%;
+}
+
+.a4p-hub.is-compact .a4p-hub-top input.a4p-hub-q {
+	flex: 1 1 calc(100% - 48px);
+}
+
+.a4p-hub-selnote {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub.is-narrow .a4p-hub-selnote {
+	display: none;
+}
+
+.a4p-hub.is-narrow .a4p-hub-map-row {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 4px;
+	margin: 10px 0;
+}
+
+.a4p-hub.is-narrow .a4p-hub-map-group {
+	justify-content: flex-start;
+	gap: 8px;
+}

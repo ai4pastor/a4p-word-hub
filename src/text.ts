@@ -47,6 +47,22 @@ export function topOf(path: string): string {
 	return i >= 0 ? path.slice(0, i) : "";
 }
 
+/**
+ * 화면에 보일 값 이름 — 앞 기호(이모지)와 글자가 붙어 있으면 한 칸 띄운다. 「🔖십자가」 → 「🔖 십자가」.
+ * 보이는 글자만 바꾼다(노트와 값 이름은 그대로). 이미 띄어 쓴 이름 · 기호가 없는 이름은 그대로.
+ */
+export function displayValue(value: string): string {
+	return value.replace(/^((?:\p{Extended_Pictographic}[\uFE0F\u200D]*)+)(?=[^\s\uFE0F\u200D])/u, "$1 ");
+}
+
+/**
+ * 화면에 보일 노트 제목 — 낱말을 잇는 밑줄을 「 · 」로. 「청_사도신경 강해14_롬10_9-10」 → 「청 · 사도신경 강해14 · 롬10_9-10」.
+ * 숫자 사이의 밑줄(「롬10_9」 · 「2024_01」)은 한 덩어리라 그대로 둔다.
+ */
+export function displayTitle(title: string): string {
+	return title.replace(/(?<!\d)_+|_+(?!\d)/g, " · ").replace(/^ · | · $/g, "").trim() || title;
+}
+
 const KO = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 
 export function compareKo(a: string, b: string): number {

@@ -30,7 +30,7 @@ import {
 	toggleYear,
 } from "./query";
 import { describeTaxonomy, findEntry } from "./taxonomy";
-import { compareKo } from "./text";
+import { compareKo, displayTitle, displayValue } from "./text";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, NoteRecord } from "./word-index";
@@ -494,12 +494,25 @@ export class HubUI extends Component {
 		// PKM 폴더에 없는데 속성에 쓰인 값
 		const unknown = Array.from(counts.keys()).filter((v) => v !== EMPTY && tax.axisOf.get(v) !== axis);
 		unknown.sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || compareKo(a, b));
-		for (const v of unknown.slice(0, 8)) {
-			if (row(sec, v, v, "is-unknown")) shown++;
+		// 정식 값 사이에 섞여 길어지지 않게 한 줄로 접어 둔다 — 고른 값은 접혀 있어도 보인다
+		const unkKey = `unk-${axis}`;
+		const unkOpen = this.session.expanded.has(unkKey);
+		for (const v of unknown) {
+			if ((unkOpen || selected(v)) && row(sec, v, v, "is-unknown")) shown++;
 		}
 		for (const v of [...filter.include, ...filter.exclude]) {
 			if (v === EMPTY || tax.axisOf.has(v) || counts.has(v)) continue;
 			this.valueRow(sec, axis, v, v, 0, "is-unknown");
+			shown++;
+		}
+		if (unknown.length > 0) {
+			const fold = sec.createDiv({ cls: "a4p-hub-fold", text: `${unkOpen ? "▾" : "▸"} ⚠ 목록 밖 값 ${unknown.length}개` });
+			fold.title = "PKM 폴더에 값 노트가 없는데 노트에 쓰인 값 — 누르면 펼치기";
+			fold.addEventListener("click", () => {
+				if (unkOpen) this.session.expanded.delete(unkKey);
+				else this.session.expanded.add(unkKey);
+				this.refresh(true);
+			});
 			shown++;
 		}
 
@@ -516,7 +529,7 @@ export class HubUI extends Component {
 		const el = parent.createDiv({ cls: `a4p-hub-fv ${extra}`.trim() });
 		el.toggleClass("is-on", filter.include.includes(value));
 		el.toggleClass("is-off", filter.exclude.includes(value));
-		el.createSpan({ cls: "a4p-hub-fv-label", text: label });
+		el.createSpan({ cls: "a4p-hub-fv-label", text: displayValue(label) });
 		if (value !== EMPTY) this.moreBtn(el, axis, value);
 		el.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
 		el.title = extra === "is-unknown" ? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기" : "누르면 고르기 · ⌥+누르면 빼고 보기";
@@ -657,7 +670,7 @@ export class HubUI extends Component {
 
 	private chip(parent: HTMLElement, cls: string, label: string, onRemove: (() => void) | null, onLabel?: (e: MouseEvent) => void, title?: string): HTMLElement {
 		const el = parent.createSpan({ cls: `a4p-hub-chip ${cls}`.trim() });
-		const text = el.createSpan({ cls: "a4p-hub-chip-label", text: label });
+		const text = el.createSpan({ cls: "a4p-hub-chip-label", text: displayValue(label) });
 		if (title) text.title = title;
 		if (onLabel) {
 			text.addClass("is-link");
@@ -815,7 +828,7 @@ export class HubUI extends Component {
 			wEl.setText("–");
 		}
 
-		const title = row.createSpan({ cls: "a4p-hub-title", text: rec.title });
+		const title = row.createSpan({ cls: "a4p-hub-title", text: displayTitle(rec.title) });
 		title.title = rec.path;
 
 		const r = rec.values.R[0];

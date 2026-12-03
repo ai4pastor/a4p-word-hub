@@ -1,7 +1,7 @@
 import { setTooltip } from "obsidian";
 import { shortDate } from "./note-meta";
 import { crossKey, crossTab, EMPTY, FilterState, heatLevel, QueryResult } from "./query";
-import { compareKo } from "./text";
+import { compareKo, displayTitle, displayValue } from "./text";
 import { AXES, AxisId, Taxonomy, ValueEntry } from "./types";
 import { NoteRecord } from "./word-index";
 
@@ -242,7 +242,7 @@ export function renderBoard(el: HTMLElement, ctx: ViewContext): void {
 		col.toggleClass("is-unknown", !isKnown && value !== EMPTY);
 		col.toggleClass("is-none", value === EMPTY);
 		const head = col.createDiv({ cls: "a4p-hub-col-head" });
-		head.createSpan({ cls: "a4p-hub-col-name", text: value === EMPTY ? "(단계 없음)" : value });
+		head.createSpan({ cls: "a4p-hub-col-name", text: value === EMPTY ? "(단계 없음)" : displayValue(value) });
 		head.createSpan({ cls: "a4p-hub-col-n", text: list.length.toLocaleString() });
 		if (!isKnown && value !== EMPTY) setTooltip(head, "PKM 폴더에 값 노트가 없는 단계입니다");
 
@@ -251,7 +251,7 @@ export function renderBoard(el: HTMLElement, ctx: ViewContext): void {
 			const card = cards.createDiv({ cls: "a4p-hub-card2" });
 			card.draggable = true;
 			card.dataset.path = rec.path;
-			card.createDiv({ cls: "a4p-hub-card2-title", text: rec.title });
+			card.createDiv({ cls: "a4p-hub-card2-title", text: displayTitle(rec.title) });
 			const meta = card.createDiv({ cls: "a4p-hub-card2-meta" });
 			meta.createSpan({ text: shortDate(rec.date) });
 			const w = rec.values.W[0];

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dateFromName, dateFromProperty, shortDate } from "../src/note-meta";
+import { displayTitle, displayValue } from "../src/text";
 import { DEFAULT_PROPS } from "../src/types";
 import { buildRecord, dominantAxis, WordIndex } from "../src/word-index";
 import { L, note } from "./helpers";
@@ -25,6 +26,25 @@ describe("날짜 읽기", () => {
 		expect(dateFromProperty("어제")).toBeNull();
 		expect(dateFromProperty(null)).toBeNull();
 		expect(shortDate("2026-11-29")).toBe("26.11.29");
+	});
+});
+
+describe("화면에 보일 글자", () => {
+	it("값 이름 — 기호와 글자가 붙어 있으면 띄운다", () => {
+		expect(displayValue("🔖십자가")).toBe("🔖 십자가");
+		expect(displayValue("📝완료")).toBe("📝 완료");
+		expect(displayValue("🏷️설교")).toBe("🏷️ 설교");
+		expect(displayValue("📩 201 청소년부 설교")).toBe("📩 201 청소년부 설교");
+		expect(displayValue("#태그")).toBe("#태그");
+		expect(displayValue("습관")).toBe("습관");
+	});
+
+	it("노트 제목 — 낱말을 잇는 밑줄만 가운뎃점으로", () => {
+		expect(displayTitle("청_사도신경 강해14_다시 오실 주님_롬10_9-10")).toBe("청 · 사도신경 강해14 · 다시 오실 주님 · 롬10_9-10");
+		expect(displayTitle("발췌_웨슬리 힐 주기도문_마6_13_hm")).toBe("발췌 · 웨슬리 힐 주기도문 · 마6_13 · hm");
+		expect(displayTitle("2024_01_회의")).toBe("2024_01 · 회의");
+		expect(displayTitle("밑줄 없는 제목")).toBe("밑줄 없는 제목");
+		expect(displayTitle("_")).toBe("_");
 	});
 });
 
