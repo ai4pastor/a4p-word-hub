@@ -82,9 +82,13 @@ export class HubModal extends Modal {
 	 * 옵시디언 모달은 생성자에서 Esc를 이 메서드에 먼저 묶어 두므로, scope에 Esc를 더 등록하는 대신 이것을 바꾼다.
 	 */
 	onEscapeKey(evt?: KeyboardEvent): void {
+		// 화면의 키 처리가 먼저 물러났으면(같은 키 입력) 창은 닫지 않는다
+		if (this.ui?.handleEscape(evt)) {
+			evt?.preventDefault();
+			return;
+		}
 		if (evt?.defaultPrevented) return;
 		evt?.preventDefault();
-		if (this.ui?.handleEscape()) return;
 		this.close();
 	}
 

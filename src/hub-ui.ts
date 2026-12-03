@@ -108,6 +108,11 @@ export class HubUI extends Component {
 	private selected = new Set<string>();
 	/** 마지막으로 체크한 줄 — ⇧+클릭으로 그 사이를 한 번에 고른다 */
 	private lastChecked: string | null = null;
+	private headEl!: HTMLElement;
+	/** 네모 칸을 끌어 고르는 중 — on: 켜는 중인지 끄는 중인지, start: 시작 줄, base: 끌기 전에 골라 둔 것 */
+	private drag: { on: boolean; start: number; base: Set<string>; x: number; y: number; timer: number } | null = null;
+	/** 네모 칸의 mousedown이 이미 처리한 클릭 — 같은 클릭으로 두 번 바뀌지 않게 */
+	private cbHandled = false;
 
 	constructor(
 		private plugin: WordHubPlugin,
@@ -140,6 +145,7 @@ export class HubUI extends Component {
 	onunload(): void {
 		if (this.textTimer !== null) window.clearTimeout(this.textTimer);
 		this.resizeObserver?.disconnect();
+		this.endDrag();
 		this.plugin.uis.delete(this);
 		this.rootEl?.remove();
 	}
@@ -148,10 +154,24 @@ export class HubUI extends Component {
 		this.inputEl?.focus();
 	}
 
-	/** Esc — 미리보기 한 단계 뒤로 → 찾는 글자 지우기. 더 할 일이 없으면 false(큰 창은 닫는다) */
-	handleEscape(): boolean {
+	/** 방금 처리한 Esc 키 입력 — 같은 입력이 두 길(창의 단축키 · 화면의 키 처리)로 와도 한 번만 물러난다 */
+	private lastEsc: KeyboardEvent | null = null;
+
+	/**
+	 * Esc — 한 번에 한 단계씩: 미리보기에서 따라간 링크 → 그 전 노트 → 미리보기 닫기 → 고른 것 풀기 → 찾는 글자 지우기.
+	 * 더 물러날 곳이 없으면 false(큰 창은 그때 닫는다).
+	 */
+	handleEscape(evt?: KeyboardEvent): boolean {
+		if (evt) {
+			if (evt === this.lastEsc) return true;
+			this.lastEsc = evt;
+		}
 		if (this.preview.isOpen) {
 			this.preview.back();
+			return true;
+		}
+		if (this.selected.size > 0) {
+			this.clearChecks();
 			return true;
 		}
 		if (this.inputEl.value) {
@@ -238,6 +258,7 @@ export class HubUI extends Component {
 		this.activeEl = mid.createDiv({ cls: "a4p-hub-active" });
 		this.coEl = mid.createDiv({ cls: "a4p-hub-co" });
 		this.healthEl = mid.createDiv({ cls: "a4p-hub-health" });
+		this.headEl = mid.createDiv({ cls: "a4p-hub-listhead" });
 		this.listEl = mid.createDiv({ cls: "a4p-hub-list" });
 		this.listEl.tabIndex = 0;
 		this.viewEl = mid.createDiv({ cls: "a4p-hub-viewbox" });
@@ -256,6 +277,7 @@ export class HubUI extends Component {
 			}),
 		);
 
+		this.listEl.addEventListener("mousedown", (e) => this.onCheckDown(e));
 		this.listEl.addEventListener("click", (e) => this.onRowClick(e));
 		this.listEl.addEventListener("dblclick", (e) => {
 			const rec = this.rowRecord(e);
@@ -322,6 +344,7 @@ export class HubUI extends Component {
 		this.activeEl.empty();
 		this.coEl.empty();
 		this.healthEl.empty();
+		this.headEl.empty();
 		this.selEl.empty();
 		this.viewEl.empty();
 		this.rootEl.dataset.view = "list";
@@ -367,6 +390,7 @@ export class HubUI extends Component {
 		this.renderCo();
 		this.renderHealth();
 		this.renderList(keepScroll ? before : 0);
+		this.renderHead();
 		this.renderSel();
 		this.renderView();
 		this.railEl.scrollTop = railTop;
@@ -853,6 +877,11 @@ export class HubUI extends Component {
 		const row = (e.target as HTMLElement).closest<HTMLElement>(".a4p-hub-row");
 		const rec = this.rowRecord(e);
 		if (!row || !rec) return;
+		if (this.cbHandled) {
+			// 네모 칸은 누르는 순간(mousedown) 이미 처리했다
+			this.cbHandled = false;
+			return;
+		}
 		if ((e.target as HTMLElement).closest(".a4p-hub-cb")) {
 			this.toggleCheck(rec.path, e.shiftKey);
 			return;
@@ -1008,6 +1037,154 @@ export class HubUI extends Component {
 	private syncChecks(): void {
 		this.listEl.querySelectorAll<HTMLElement>(".a4p-hub-row").forEach((row) => row.toggleClass("is-checked", this.selected.has(row.dataset.path ?? "")));
 		this.rootEl.toggleClass("is-selecting", this.selected.size > 0);
+		this.renderHead();
+	}
+
+	/** 목록 위 한 줄 — 모두 고르기 · 풀기 */
+	private renderHead(): void {
+		const el = this.headEl;
+		el.empty();
+		const total = this.sorted.length;
+		if (total === 0 || this.session.view !== "list") return;
+		const n = this.selected.size;
+		const all = n >= total;
+		const cb = el.createSpan({ cls: "a4p-hub-cb is-master" });
+		cb.toggleClass("is-checked", all);
+		cb.toggleClass("is-partial", n > 0 && !all);
+		const label = el.createSpan({
+			cls: "a4p-hub-listhead-label",
+			text: n === 0 ? `모두 고르기 (${total.toLocaleString()}개)` : all ? `모두 골랐습니다 (${total.toLocaleString()}개) — 누르면 풀기` : `${n.toLocaleString()}개 고름 — 누르면 모두 고르기`,
+		});
+		const toggle = () => {
+			if (all) this.clearChecks();
+			else this.checkAll();
+		};
+		cb.title = all ? "고르기 풀기 (Esc)" : "결과를 모두 고르기 (⌘A)";
+		cb.addEventListener("click", toggle);
+		label.addEventListener("click", toggle);
+		if (n > 0 && !all) {
+			const none = el.createSpan({ cls: "a4p-hub-clear", text: "풀기" });
+			none.title = "고르기 풀기 (Esc)";
+			none.addEventListener("click", () => this.clearChecks());
+		}
+		el.createSpan({ cls: "a4p-hub-listhead-hint", text: "네모 칸을 끌면 여러 줄 · ⇧+클릭은 사이를 모두" });
+	}
+
+	private checkAll(): void {
+		for (const r of this.sorted) this.selected.add(r.path);
+		this.syncChecks();
+		this.renderSel();
+	}
+
+	private clearChecks(): void {
+		this.selected.clear();
+		this.lastChecked = null;
+		this.syncChecks();
+		this.renderSel();
+	}
+
+	// ── 네모 칸 끌어서 고르기 ───────────────────────────────
+
+	/** 줄 맨 앞의 네모 칸 자리(네모보다 조금 넓게)를 눌렀는가 */
+	private checkZoneRow(e: MouseEvent): HTMLElement | null {
+		const row = (e.target as HTMLElement).closest<HTMLElement>(".a4p-hub-row");
+		if (!row) return null;
+		if ((e.target as HTMLElement).closest(".a4p-hub-cb")) return row;
+		return e.clientX - row.getBoundingClientRect().left < 32 ? row : null;
+	}
+
+	private onCheckDown(e: MouseEvent): void {
+		if (e.button !== 0) return;
+		const row = this.checkZoneRow(e);
+		const path = row?.dataset.path;
+		if (!row || !path) return;
+		const index = this.sorted.findIndex((r) => r.path === path);
+		if (index < 0) return;
+		e.preventDefault();
+		this.cbHandled = true;
+		// 끌다가 다른 곳에서 놓으면 클릭이 오지 않는다 — 놓은 직후에 풀어, 다음 클릭을 삼키지 않게 한다
+		window.addEventListener("mouseup", () => window.setTimeout(() => (this.cbHandled = false), 0), { capture: true, once: true });
+		if (e.shiftKey && this.lastChecked && this.lastChecked !== path) {
+			this.toggleCheck(path, true);
+			return;
+		}
+		this.endDrag();
+		const onMove = (ev: MouseEvent) => {
+			if (!this.drag) return;
+			this.drag.x = ev.clientX;
+			this.drag.y = ev.clientY;
+			this.dragTo();
+		};
+		const onUp = () => this.endDrag();
+		this.dragOff = () => {
+			window.removeEventListener("mousemove", onMove, true);
+			window.removeEventListener("mouseup", onUp, true);
+		};
+		window.addEventListener("mousemove", onMove, true);
+		window.addEventListener("mouseup", onUp, true);
+		this.drag = {
+			on: !this.selected.has(path),
+			start: index,
+			base: new Set(this.selected),
+			x: e.clientX,
+			y: e.clientY,
+			// 목록 위아래 끝에 대고 있으면 저절로 넘어간다
+			timer: window.setInterval(() => this.dragScroll(), 40),
+		};
+		this.rootEl.addClass("is-dragsel");
+		this.applyDrag(index);
+	}
+
+	private dragOff: (() => void) | null = null;
+
+	/** 끌기 시작한 줄부터 지금 줄까지를 한 번에 켜거나 끈다 — 빨리 끌어도 사이 줄이 빠지지 않는다 */
+	private applyDrag(index: number): void {
+		const d = this.drag;
+		if (!d) return;
+		const next = new Set(d.base);
+		for (let i = Math.min(d.start, index); i <= Math.max(d.start, index); i++) {
+			const p = this.sorted[i]?.path;
+			if (!p) continue;
+			if (d.on) next.add(p);
+			else next.delete(p);
+		}
+		this.selected = next;
+		this.lastChecked = this.sorted[index]?.path ?? this.lastChecked;
+		this.syncChecks();
+	}
+
+	private dragTo(): void {
+		const d = this.drag;
+		if (!d) return;
+		const box = this.listEl.getBoundingClientRect();
+		const y = Math.min(box.bottom - 2, Math.max(box.top + 2, d.y));
+		const hit = document.elementFromPoint(box.left + 24, y) as HTMLElement | null;
+		const row = hit?.closest<HTMLElement>(".a4p-hub-row");
+		const path = row?.dataset.path;
+		if (!path) return;
+		const index = this.sorted.findIndex((r) => r.path === path);
+		if (index >= 0) this.applyDrag(index);
+	}
+
+	private dragScroll(): void {
+		const d = this.drag;
+		if (!d) return;
+		const box = this.listEl.getBoundingClientRect();
+		const edge = 28;
+		if (d.y < box.top + edge) this.listEl.scrollTop -= 22;
+		else if (d.y > box.bottom - edge) this.listEl.scrollTop += 22;
+		else return;
+		this.dragTo();
+	}
+
+	private endDrag(): void {
+		this.dragOff?.();
+		this.dragOff = null;
+		if (!this.drag) return;
+		window.clearInterval(this.drag.timer);
+		this.drag = null;
+		this.rootEl?.removeClass("is-dragsel");
+		this.renderSel();
 	}
 
 	private selectedRecords(): NoteRecord[] {
@@ -1064,6 +1241,7 @@ export class HubUI extends Component {
 		if (this.session.view === kind) return;
 		this.session.view = kind;
 		this.renderView();
+		this.renderHead();
 		this.renderSel();
 	}
 
@@ -1335,10 +1513,15 @@ export class HubUI extends Component {
 		if (otherField) return;
 
 		if (e.key === "Escape") {
-			if (this.handleEscape()) {
+			if (this.handleEscape(e)) {
 				e.preventDefault();
 				e.stopPropagation();
 			}
+			return;
+		}
+		if ((e.metaKey || e.ctrlKey) && (e.key === "a" || e.key === "A") && !inInput && this.session.view === "list" && this.sorted.length > 0) {
+			e.preventDefault();
+			this.checkAll();
 			return;
 		}
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
