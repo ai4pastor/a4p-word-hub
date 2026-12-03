@@ -4,6 +4,7 @@ main.js
 .DS_Store
 .env
 data.json
+history.json
 docs/RESUME.md
 
 # 내부 개발 문서 (공개 배포 제외)

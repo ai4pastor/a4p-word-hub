@@ -1,4 +1,5 @@
-import { Component, setIcon, TFile } from "obsidian";
+import { Component, Menu, setIcon, TFile } from "obsidian";
+import { EditOp } from "./edit";
 import type WordHubPlugin from "./main";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
@@ -9,7 +10,10 @@ import {
 	EMPTY,
 	emptyFilter,
 	FilterState,
+	healthSummary,
+	HealthSummary,
 	isEmptyFilter,
+	IssueKind,
 	parseQuery,
 	QueryResult,
 	runQuery,
@@ -45,7 +49,17 @@ export interface HubSession {
 	openGroups: Set<string>;
 	/** 「더 보기」로 펼친 칸(D · tags · folder · year · co) */
 	expanded: Set<string>;
+	/** 점검 카드를 펼쳐 두었는가 */
+	healthOpen: boolean;
 }
+
+const ISSUE_LABEL: Record<IssueKind, string> = {
+	plain: "링크가 아닌 글",
+	unknown: "PKM 폴더에 없는 값",
+	over: "개수 넘침",
+	emptyKey: "칸만 있고 비어 있음",
+	noWord: "값 없는 노트",
+};
 
 const ROW_CHUNK = 150;
 const TOP_VALUES = 12;
@@ -64,7 +78,11 @@ export class HubUI extends Component {
 	private railEl!: HTMLElement;
 	private activeEl!: HTMLElement;
 	private coEl!: HTMLElement;
+	private healthEl!: HTMLElement;
 	private listEl!: HTMLElement;
+	private selEl!: HTMLElement;
+	private undoBtn!: HTMLButtonElement;
+	private healthBtn!: HTMLButtonElement;
 	private previewEl!: HTMLElement;
 	private preview!: PreviewPane;
 
@@ -76,6 +94,10 @@ export class HubUI extends Component {
 	private resizeObserver: ResizeObserver | null = null;
 	private textTimer: number | null = null;
 	private starting = false;
+	/** 체크한 노트(경로) */
+	private selected = new Set<string>();
+	/** 마지막으로 체크한 줄 — ⇧+클릭으로 그 사이를 한 번에 고른다 */
+	private lastChecked: string | null = null;
 
 	constructor(
 		private plugin: WordHubPlugin,
@@ -100,12 +122,15 @@ export class HubUI extends Component {
 	onload(): void {
 		this.build();
 		this.registerEvent(this.store.onChange(() => this.onStoreChange()));
+		this.plugin.uis.add(this);
+		void this.syncUndo();
 		void this.start();
 	}
 
 	onunload(): void {
 		if (this.textTimer !== null) window.clearTimeout(this.textTimer);
 		this.resizeObserver?.disconnect();
+		this.plugin.uis.delete(this);
 		this.rootEl?.remove();
 	}
 
@@ -163,6 +188,17 @@ export class HubUI extends Component {
 			this.refresh();
 		});
 
+		this.healthBtn = top.createEl("button", { cls: "a4p-hub-textbtn", text: "점검" });
+		this.healthBtn.title = "흐트러진 값을 모아 보기 — 링크가 아닌 글 · 없는 값 · 개수 넘침 · 빈 칸";
+		this.healthBtn.addEventListener("click", () => {
+			this.session.healthOpen = !this.session.healthOpen;
+			this.renderHealth();
+		});
+
+		this.undoBtn = top.createEl("button", { cls: "a4p-hub-icon" });
+		setIcon(this.undoBtn, "undo-2");
+		this.undoBtn.addEventListener("click", () => void this.plugin.actions.undo());
+
 		const reloadBtn = top.createEl("button", { cls: "a4p-hub-icon" });
 		setIcon(reloadBtn, "refresh-cw");
 		reloadBtn.title = "볼트를 다시 읽기";
@@ -178,8 +214,10 @@ export class HubUI extends Component {
 		const mid = body.createDiv({ cls: "a4p-hub-mid" });
 		this.activeEl = mid.createDiv({ cls: "a4p-hub-active" });
 		this.coEl = mid.createDiv({ cls: "a4p-hub-co" });
+		this.healthEl = mid.createDiv({ cls: "a4p-hub-health" });
 		this.listEl = mid.createDiv({ cls: "a4p-hub-list" });
 		this.listEl.tabIndex = 0;
+		this.selEl = mid.createDiv({ cls: "a4p-hub-selbar" });
 		this.previewEl = body.createDiv({ cls: "a4p-hub-preview" });
 
 		this.preview = this.addChild(
@@ -252,12 +290,15 @@ export class HubUI extends Component {
 		if (this.store.state !== "ready" || this.starting) return;
 		this.refresh(true);
 		if (this.preview.isOpen) this.preview.refreshProps();
+		void this.syncUndo();
 	}
 
 	private message(text: string): void {
 		this.railEl.empty();
 		this.activeEl.empty();
 		this.coEl.empty();
+		this.healthEl.empty();
+		this.selEl.empty();
 		this.listEl.empty();
 		this.listEl.createDiv({ cls: "a4p-hub-empty", text });
 	}
@@ -289,11 +330,18 @@ export class HubUI extends Component {
 		this.result = runQuery(this.baseRecords(), compiled);
 		this.sorted = sortHits(this.result.hits, this.session.sort);
 		if (this.cursor && !this.sorted.some((r) => r.path === this.cursor)) this.cursor = null;
+		if (this.selected.size > 0) {
+			// 조건이 바뀌어 목록에서 빠진 노트는 고른 것에서도 뺀다 — 안 보이는 노트를 고치지 않게
+			const shown = new Set(this.sorted.map((r) => r.path));
+			for (const p of Array.from(this.selected)) if (!shown.has(p)) this.selected.delete(p);
+		}
 
 		this.renderRail();
 		this.renderActive();
 		this.renderCo();
+		this.renderHealth();
 		this.renderList(keepScroll ? before : 0);
+		this.renderSel();
 		this.railEl.scrollTop = railTop;
 		if (keepScroll) this.listEl.scrollTop = listTop;
 	}
@@ -527,13 +575,13 @@ export class HubUI extends Component {
 
 	// ── 가운데: 걸린 조건 · 함께 쓰인 값 · 목록 ─────────────
 
-	private chip(parent: HTMLElement, cls: string, label: string, onRemove: (() => void) | null, onLabel?: () => void, title?: string): HTMLElement {
+	private chip(parent: HTMLElement, cls: string, label: string, onRemove: (() => void) | null, onLabel?: (e: MouseEvent) => void, title?: string): HTMLElement {
 		const el = parent.createSpan({ cls: `a4p-hub-chip ${cls}`.trim() });
 		const text = el.createSpan({ cls: "a4p-hub-chip-label", text: label });
 		if (title) text.title = title;
 		if (onLabel) {
 			text.addClass("is-link");
-			text.addEventListener("click", onLabel);
+			text.addEventListener("click", (e) => onLabel(e));
 		}
 		if (onRemove) {
 			const x = el.createSpan({ cls: "a4p-hub-chip-x", text: "×" });
@@ -579,6 +627,7 @@ export class HubUI extends Component {
 				this.applyText("");
 			});
 		}
+		if (f.issue) this.chip(chips, "is-issue", `점검: ${ISSUE_LABEL[f.issue]}`, () => this.mutate((x) => (x.issue = null)));
 		if (activeCount(f) > 1) {
 			const clear = chips.createSpan({ cls: "a4p-hub-clear", text: "모두 지우기" });
 			clear.addEventListener("click", () => {
@@ -666,6 +715,10 @@ export class HubUI extends Component {
 		const tax = this.store.taxonomy;
 		const row = createDiv({ cls: "a4p-hub-row" });
 		row.dataset.path = rec.path;
+		const on = this.selected.has(rec.path);
+		row.toggleClass("is-checked", on);
+		const cb = row.createSpan({ cls: "a4p-hub-cb" });
+		cb.title = "고르기 — 여러 노트를 한 번에 고칠 때 (⇧+클릭: 사이를 모두)";
 		row.createSpan({ cls: rec.dateGuessed ? "a4p-hub-date is-guess" : "a4p-hub-date", text: shortDate(rec.date) }).title = rec.dateGuessed
 			? "파일 이름과 속성에 날짜가 없어 마지막으로 고친 날을 보여 줍니다"
 			: rec.date;
@@ -707,6 +760,10 @@ export class HubUI extends Component {
 		const row = (e.target as HTMLElement).closest<HTMLElement>(".a4p-hub-row");
 		const rec = this.rowRecord(e);
 		if (!row || !rec) return;
+		if ((e.target as HTMLElement).closest(".a4p-hub-cb")) {
+			this.toggleCheck(rec.path, e.shiftKey);
+			return;
+		}
 		if (e.metaKey || e.ctrlKey) {
 			this.openPath(rec.path);
 			return;
@@ -723,8 +780,8 @@ export class HubUI extends Component {
 
 	// ── 오른쪽: 미리보기의 속성 칸 ─────────────────────────
 
-	private renderProps(el: HTMLElement, file: TFile): void {
-		const rec =
+	private recordOf(file: TFile): NoteRecord {
+		return (
 			this.store.index.get(file.path.normalize("NFC")) ??
 			buildRecord(
 				{
@@ -735,33 +792,60 @@ export class HubUI extends Component {
 					frontmatter: this.app.metadataCache.getFileCache(file)?.frontmatter as Frontmatter | undefined,
 				},
 				this.plugin.settings.props,
-			);
-		const tax = this.store.taxonomy;
+			)
+		);
+	}
+
+	/** 미리보기 위 속성 칸 — 칩이 곧 머리말이다. × 빼기 · + 더하기 · 눌러서 좁히기 */
+	private renderProps(el: HTMLElement, file: TFile): void {
+		const rec = this.recordOf(file);
 		const filter = this.session.filter;
-		let any = false;
+		const actions = this.plugin.actions;
+		const path = file.path;
+		const edit = (ops: EditOp[], label: string) => void actions.now(path, ops, label);
+		// 값 노트 자신(PKM 폴더)과 빼고 보는 폴더의 노트는 여기서 고치지 않는다 — 보기만
+		const editable = this.store.inScope(path.normalize("NFC"));
+
 		for (const axis of AXES) {
-			if (rec.values[axis].length === 0 && rec.plain[axis].length === 0) continue;
-			any = true;
+			if (!editable && rec.values[axis].length === 0 && rec.plain[axis].length === 0) continue;
 			const line = el.createDiv({ cls: "a4p-hub-pr" });
 			line.createSpan({ cls: "a4p-hub-pr-key", text: this.axisName(axis) });
 			const chips = line.createDiv({ cls: "a4p-hub-chips" });
 			for (const v of rec.values[axis]) {
-				const known = tax.axisOf.get(v) === axis;
+				const known = actions.isKnown(axis, v);
 				const on = filter.axes[axis].include.includes(v);
 				const chip = this.chip(
 					chips,
-					`is-${axis}${on ? " is-on" : ""}${known ? "" : " is-unknown"}`,
+					`is-${axis}${known ? "" : " is-unknown"}`,
 					v,
-					null,
-					() => this.mutate((f) => toggleInclude(f, axis, v)),
-					known ? (on ? "조건에서 빼기" : "이 값으로 좁히기") : "PKM 폴더에 값 노트가 없는 값",
+					editable ? () => edit([{ kind: "remove", axis, value: v }], `${v} 빼기`) : null,
+					known || !editable ? () => this.mutate((f) => toggleInclude(f, axis, v)) : (e) => this.fixMenu(e, path, axis, v, false),
+					known ? (on ? "조건에서 빼기" : "이 값으로 좁히기") : editable ? "PKM 폴더에 값 노트가 없는 값 — 누르면 고칠 방법" : "PKM 폴더에 값 노트가 없는 값",
 				);
 				chip.toggleClass("is-on", on);
+				const x = chip.querySelector<HTMLElement>(".a4p-hub-chip-x");
+				if (x) x.title = "이 노트에서 빼기";
 			}
-			for (const p of rec.plain[axis]) this.chip(chips, "is-plain", p, null, undefined, "링크가 아닌 글로 적힌 값");
+			for (const p of rec.plain[axis]) {
+				const chip = this.chip(
+					chips,
+					"is-plain",
+					p,
+					editable ? () => edit([{ kind: "remove", axis, value: p }], `${p} 빼기`) : null,
+					editable ? (e) => this.fixMenu(e, path, axis, p, true) : undefined,
+					editable ? "링크가 아닌 글로 적힌 값 — 누르면 고칠 방법" : "링크가 아닌 글로 적힌 값",
+				);
+				const x = chip.querySelector<HTMLElement>(".a4p-hub-chip-x");
+				if (x) x.title = "이 노트에서 빼기";
+			}
+			if (!editable) continue;
+			const single = axis === "R";
+			const has = rec.values[axis].length + rec.plain[axis].length > 0;
+			const add = chips.createSpan({ cls: "a4p-hub-add", text: single && has ? "바꾸기" : "+" });
+			add.title = single ? "단계 고르기" : `${this.axisName(axis)} 값 더하기 — PKM 폴더의 값 안에서`;
+			add.addEventListener("click", () => actions.pickAdd(path, axis, rec.values[axis], () => undefined));
 		}
 		if (rec.tags.length > 0) {
-			any = true;
 			const line = el.createDiv({ cls: "a4p-hub-pr" });
 			line.createSpan({ cls: "a4p-hub-pr-key", text: "태그" });
 			const chips = line.createDiv({ cls: "a4p-hub-chips" });
@@ -769,7 +853,212 @@ export class HubUI extends Component {
 				this.chip(chips, `is-tag${filter.tags.includes(t) ? " is-on" : ""}`, `#${t}`, null, () => this.mutate((f) => toggleTag(f, t)), "이 태그로 좁히기");
 			}
 		}
-		if (!any) el.createDiv({ cls: "a4p-hub-pr-none", text: "WORD 값이 없는 노트입니다" });
+	}
+
+	/** 목록 밖 값 · 글자 값 칩을 눌렀을 때 — 가까운 값으로 바꾸기 · 링크로 바꾸기 · 빼기 */
+	private fixMenu(e: MouseEvent, path: string, axis: AxisId, value: string, plain: boolean): void {
+		const actions = this.plugin.actions;
+		// 운영체제 차림표 대신 옵시디언 차림표로 — 긴 값 이름이 잘리지 않고 어느 기기에서나 같게 보인다
+		const menu = new Menu().setUseNativeMenu(false);
+		const exact = plain ? this.plugin.writer.context().resolvePlain?.(axis, value) : null;
+		if (exact) {
+			menu.addItem((it) =>
+				it
+					.setTitle(`링크로 바꾸기 → ${exact}`)
+					.setIcon("link")
+					.onClick(() => void actions.now(path, [{ kind: "replace", axis, from: value, to: exact }], `${value} → ${exact}`)),
+			);
+		}
+		for (const s of actions.suggestions(axis, value)) {
+			if (s.value === exact) continue;
+			menu.addItem((it) =>
+				it
+					.setTitle(`가까운 값으로 → ${s.value}`)
+					.setIcon("arrow-right")
+					.onClick(() => void actions.now(path, [{ kind: "replace", axis, from: value, to: s.value }], `${value} → ${s.value}`)),
+			);
+		}
+		menu.addItem((it) => it.setTitle("다른 값 고르기…").setIcon("list").onClick(() => actions.pickTarget(axis, value, [path])));
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle("이 노트에서 빼기")
+				.setIcon("x")
+				.onClick(() => void actions.now(path, [{ kind: "remove", axis, value }], `${value} 빼기`)),
+		);
+		if (!plain) {
+			menu.addItem((it) => it.setTitle("이 값으로 좁히기").setIcon("filter").onClick(() => this.mutate((f) => toggleInclude(f, axis, value))));
+		}
+		menu.showAtMouseEvent(e);
+	}
+
+	// ── 고르기 · 여러 노트 고치기 ───────────────────────────
+
+	private toggleCheck(path: string, range: boolean): void {
+		const turnOn = !this.selected.has(path);
+		if (range && this.lastChecked && this.lastChecked !== path) {
+			const a = this.sorted.findIndex((r) => r.path === this.lastChecked);
+			const b = this.sorted.findIndex((r) => r.path === path);
+			if (a >= 0 && b >= 0) {
+				for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+					if (turnOn) this.selected.add(this.sorted[i].path);
+					else this.selected.delete(this.sorted[i].path);
+				}
+			}
+		} else if (turnOn) this.selected.add(path);
+		else this.selected.delete(path);
+		this.lastChecked = path;
+		this.syncChecks();
+		this.renderSel();
+	}
+
+	private syncChecks(): void {
+		this.listEl.querySelectorAll<HTMLElement>(".a4p-hub-row").forEach((row) => row.toggleClass("is-checked", this.selected.has(row.dataset.path ?? "")));
+		this.rootEl.toggleClass("is-selecting", this.selected.size > 0);
+	}
+
+	private selectedRecords(): NoteRecord[] {
+		return this.sorted.filter((r) => this.selected.has(r.path));
+	}
+
+	/** 목록 아래 줄 — 고른 노트에 한 번에 할 일 */
+	private renderSel(): void {
+		const el = this.selEl;
+		el.empty();
+		this.rootEl.toggleClass("is-selecting", this.selected.size > 0);
+		if (this.selected.size === 0) return;
+		const actions = this.plugin.actions;
+		const recs = () => this.selectedRecords();
+		el.createEl("strong", { text: `${this.selected.size.toLocaleString()}개 고름` });
+		const btn = (text: string, title: string, onClick: () => void) => {
+			const b = el.createEl("button", { cls: "a4p-hub-selbtn", text });
+			b.title = title;
+			b.addEventListener("click", onClick);
+		};
+		btn("값 더하기", "고른 노트에 값 하나를 더합니다", () => actions.bulkAdd(recs()));
+		btn("값 빼기", "고른 노트에서 값 하나를 뺍니다", () => actions.bulkRemove(recs()));
+		btn("값 바꾸기", "고른 노트의 값 하나를 다른 값으로 바꿉니다", () => actions.bulkReplace(recs()));
+		btn("단계 옮기기", "고른 노트의 Route를 정합니다", () => actions.bulkRoute(recs()));
+		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 미리보기를 보여 줍니다" });
+		if (this.selected.size < this.sorted.length) {
+			const all = el.createSpan({ cls: "a4p-hub-clear", text: `결과 ${this.sorted.length.toLocaleString()}개 모두 고르기` });
+			all.addEventListener("click", () => {
+				for (const r of this.sorted) this.selected.add(r.path);
+				this.syncChecks();
+				this.renderSel();
+			});
+		}
+		const none = el.createSpan({ cls: "a4p-hub-clear", text: "고르기 풀기" });
+		none.addEventListener("click", () => {
+			this.selected.clear();
+			this.syncChecks();
+			this.renderSel();
+		});
+	}
+
+	/** 되돌리기 단추 — 되돌릴 작업이 있을 때만 켠다 */
+	async syncUndo(): Promise<void> {
+		const last = await this.plugin.writer.last();
+		if (!this.undoBtn) return;
+		this.undoBtn.disabled = !last;
+		this.undoBtn.toggleClass("is-off", !last);
+		this.undoBtn.title = last ? `되돌리기 — ${last.label} (노트 ${last.items.length.toLocaleString()}개)` : "되돌릴 작업이 없습니다";
+	}
+
+	// ── 점검 ──────────────────────────────────────────────
+
+	private renderHealth(): void {
+		const el = this.healthEl;
+		el.empty();
+		this.healthBtn.toggleClass("is-on", this.session.healthOpen);
+		if (!this.session.healthOpen || this.store.state !== "ready") return;
+		const h = healthSummary(this.store.index.list(), this.store.taxonomy, this.plugin.settings.rules);
+		const f = this.session.filter;
+		const axisLine = (m: Record<AxisId, number>) =>
+			AXES.filter((a) => m[a] > 0)
+				.map((a) => `${this.axisName(a)} ${m[a].toLocaleString()}`)
+				.join(" · ");
+
+		const cards = el.createDiv({ cls: "a4p-hub-cards" });
+		const card = (kind: IssueKind, detail: string, action?: { text: string; title: string; run: () => void }) => {
+			const n = h.notes[kind];
+			const c = cards.createDiv({ cls: "a4p-hub-card" });
+			c.toggleClass("is-on", f.issue === kind);
+			c.toggleClass("is-zero", n === 0);
+			c.createDiv({ cls: "a4p-hub-card-n", text: n.toLocaleString() });
+			c.createDiv({ cls: "a4p-hub-card-name", text: ISSUE_LABEL[kind] });
+			if (detail) c.createDiv({ cls: "a4p-hub-card-detail", text: detail });
+			c.title = n > 0 ? "누르면 이 노트들만 목록에 모읍니다" : "해당하는 노트가 없습니다";
+			c.addEventListener("click", () => {
+				if (n === 0 && f.issue !== kind) return;
+				this.selected.clear();
+				this.mutate((x) => (x.issue = x.issue === kind ? null : kind));
+			});
+			if (action && n > 0) {
+				const b = c.createEl("button", { cls: "a4p-hub-card-btn", text: action.text });
+				b.title = action.title;
+				b.addEventListener("click", (e) => {
+					e.stopPropagation();
+					action.run();
+				});
+			}
+		};
+
+		card("plain", axisLine(h.plain), {
+			text: "링크로 바꾸기",
+			title: "PKM 폴더에 같은 이름의 값이 있는 글자만 링크로 바꿉니다(미리보기 먼저)",
+			run: () => this.plugin.actions.linkify(this.store.index.list().filter((r) => AXES.some((a) => r.plain[a].length > 0))),
+		});
+		card("unknown", axisLine(h.unknown));
+		card("over", axisLine(h.over));
+		card("emptyKey", axisLine(h.emptyKey));
+		card("noWord", "네 축 어디에도 값이 없는 노트");
+
+		this.renderUnknown(el, h);
+		const unused = AXES.reduce((n, a) => n + h.unused[a].length, 0);
+		if (unused > 0) {
+			const line = el.createDiv({ cls: "a4p-hub-health-line" });
+			line.createSpan({ text: `한 번도 안 쓴 값 ${unused}개 — ` });
+			const show = line.createSpan({ cls: "a4p-hub-clear", text: "보기" });
+			show.addEventListener("click", () => {
+				const items: PickItem[] = AXES.flatMap((a) => h.unused[a].map((v) => ({ value: v, label: v, hint: this.axisName(a) })));
+				new ListPicker(this.app, "한 번도 안 쓴 값 — 고르면 값 노트를 엽니다", items, (it) => {
+					const entry = findEntry(this.store.taxonomy, it.value);
+					const note = entry?.path ? this.app.vault.getAbstractFileByPath(entry.path) : null;
+					if (note instanceof TFile) this.preview.open(note);
+				}).open();
+			});
+		}
+	}
+
+	/** PKM 폴더에 없는데 쓰인 값 — 값마다 한 번에 다른 값으로 바꾼다 */
+	private renderUnknown(el: HTMLElement, h: HealthSummary): void {
+		const rows: { axis: AxisId; value: string; n: number }[] = [];
+		for (const axis of AXES) for (const [value, n] of h.unknownValues[axis]) rows.push({ axis, value, n });
+		if (rows.length === 0) return;
+		rows.sort((a, b) => b.n - a.n);
+		const box = el.createDiv({ cls: "a4p-hub-unknown" });
+		box.createDiv({ cls: "a4p-hub-health-line", text: `PKM 폴더에 값 노트가 없는 값 ${rows.length}종 — 눌러서 한 번에 바꾸기` });
+		const chips = box.createDiv({ cls: "a4p-hub-chips" });
+		const expanded = this.session.expanded.has("unknown");
+		for (const r of expanded ? rows : rows.slice(0, 10)) {
+			const chip = this.chip(chips, `is-${r.axis} is-unknown`, r.value, null, () => {
+				const paths = this.store.index
+					.list()
+					.filter((rec) => rec.values[r.axis].includes(r.value))
+					.map((rec) => rec.path);
+				this.plugin.actions.pickTarget(r.axis, r.value, paths);
+			}, `${this.axisName(r.axis)} · 노트 ${r.n}개 — 누르면 바꿀 값을 고릅니다`);
+			chip.createSpan({ cls: "a4p-hub-chip-n", text: String(r.n) });
+		}
+		if (rows.length > 10) {
+			const more = chips.createSpan({ cls: "a4p-hub-clear", text: expanded ? "접기" : `+${rows.length - 10}` });
+			more.addEventListener("click", () => {
+				if (expanded) this.session.expanded.delete("unknown");
+				else this.session.expanded.add("unknown");
+				this.renderHealth();
+			});
+		}
 	}
 
 	// ── 동작 ──────────────────────────────────────────────

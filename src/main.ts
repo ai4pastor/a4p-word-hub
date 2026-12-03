@@ -1,10 +1,12 @@
 import { Notice, Plugin, WorkspaceLeaf } from "obsidian";
 import { HUB_VIEW, HubModal, HubView } from "./hub-host";
-import type { HubHost, HubSession } from "./hub-ui";
+import { HubActions } from "./hub-actions";
+import type { HubHost, HubSession, HubUI } from "./hub-ui";
 import { cloneFilter, emptyFilter } from "./query";
 import { HubSettingTab } from "./settings";
 import { HubSettings, normalizeSettings } from "./settings-data";
 import { HubStore } from "./store";
+import { HubWriter } from "./writer";
 
 /**
  * A4P WORD 허브 — PKM 폴더의 WORD 값을 중심으로 볼트의 노트를 조합해 찾는다.
@@ -16,6 +18,10 @@ export default class WordHubPlugin extends Plugin {
 	store!: HubStore;
 	/** 탭과 큰 창이 함께 쓰는 화면 상태(조건 · 정렬 · 펼침) */
 	session!: HubSession;
+	writer!: HubWriter;
+	actions!: HubActions;
+	/** 지금 떠 있는 화면들(탭 · 큰 창) — 되돌리기 단추를 함께 맞춘다 */
+	uis = new Set<HubUI>();
 
 	private saveTimer: number | null = null;
 	private unloaded = false;
@@ -29,8 +35,11 @@ export default class WordHubPlugin extends Plugin {
 			sort: this.settings.sort,
 			openGroups: new Set(),
 			expanded: new Set(),
+			healthOpen: false,
 		};
 		this.store = new HubStore(this.app, () => this.settings);
+		this.writer = new HubWriter(this);
+		this.actions = new HubActions(this);
 
 		this.registerView(HUB_VIEW, (leaf) => new HubView(leaf, this));
 		this.addSettingTab(new HubSettingTab(this.app, this));
@@ -38,6 +47,7 @@ export default class WordHubPlugin extends Plugin {
 
 		this.addCommand({ id: "open-tab", name: "WORD 허브 열기 (탭)", callback: () => void this.openTab() });
 		this.addCommand({ id: "open-modal", name: "WORD 허브 큰 창으로 열기", callback: () => this.openModal() });
+		this.addCommand({ id: "undo-last", name: "WORD 허브 — 마지막으로 고친 것 되돌리기", callback: () => void this.actions.undo() });
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
@@ -59,6 +69,11 @@ export default class WordHubPlugin extends Plugin {
 
 	notice(text: string): void {
 		new Notice(text, 5000);
+	}
+
+	/** 쓰기 · 되돌리기 뒤 — 떠 있는 화면의 되돌리기 단추를 맞춘다 */
+	touchUndo(): void {
+		for (const ui of this.uis) void ui.syncUndo();
 	}
 
 	async openTab(): Promise<void> {
