@@ -1,5 +1,5 @@
 import { AXES, AxisId, PropertyNames, Taxonomy } from "./types";
-import { Frontmatter, parseValue, readRawValues, toLink } from "./values";
+import { Frontmatter, parseValue, readRawValues, readTags, toLink } from "./values";
 import { bareOf, linkName, nfc } from "./text";
 
 /**
@@ -19,7 +19,36 @@ export type EditOp =
 	/** 그 축을 이 값 하나로 */
 	| { kind: "set"; axis: AxisId; value: string }
 	/** 링크가 아닌 글을, 맞는 값이 있으면 링크로 */
-	| { kind: "linkify"; axis: AxisId };
+	| { kind: "linkify"; axis: AxisId }
+	/** 그 축을 이 값들로(분류 제안). 빈 목록이면 아무것도 하지 않는다 — 값을 비우는 데는 쓰지 않는다 */
+	| { kind: "setAll"; axis: AxisId; values: string[] }
+	/** 태그를 이 목록으로(분류 제안). 빈 목록이면 아무것도 하지 않는다 */
+	| { kind: "tags"; values: string[] };
+
+/** 그 고치기가 건드리는 속성 이름 */
+export function opKey(op: EditOp, props: PropertyNames): string {
+	return op.kind === "tags" ? props.tags : props[op.axis];
+}
+
+/** 태그 글자 다듬기 — 앞의 #을 떼고 빈 것 · 겹친 것을 뺀다 */
+export function cleanTags(tags: string[]): string[] {
+	const out: string[] = [];
+	for (const raw of tags) {
+		const t = nfc(String(raw ?? "").trim().replace(/^#+/, "").trim());
+		if (t && !out.includes(t)) out.push(t);
+	}
+	return out;
+}
+
+function applyTags(fm: Frontmatter, key: string, values: string[]): boolean {
+	if (!key) return false;
+	const next = cleanTags(values);
+	if (next.length === 0) return false;
+	const current = cleanTags(readTags(fm, key));
+	if (current.length === next.length && next.every((t) => current.includes(t))) return false;
+	fm[key] = next;
+	return true;
+}
 
 export interface EditContext {
 	/** 값이 하나뿐인 축 */
@@ -69,6 +98,7 @@ function writeAxis(fm: Frontmatter, key: string, next: string[], single: boolean
 
 /** 값 하나를 고친다. 바뀌었으면 true */
 export function applyOp(fm: Frontmatter, op: EditOp, props: PropertyNames, ctx: EditContext): boolean {
+	if (op.kind === "tags") return applyTags(fm, props.tags, op.values);
 	const key = props[op.axis];
 	if (!key) return false;
 	const single = ctx.single[op.axis];
@@ -98,6 +128,21 @@ export function applyOp(fm: Frontmatter, op: EditOp, props: PropertyNames, ctx: 
 			const value = nfc(op.value);
 			if (current.length === 1 && rawKey(current[0]) === value && parseValue(current[0]).isLink) return false;
 			next = [toLink(value)];
+			break;
+		}
+		case "setAll": {
+			const names: string[] = [];
+			for (const v of op.values) {
+				const name = nfc(String(v ?? "").trim());
+				if (name && !names.includes(name)) names.push(name);
+			}
+			const want = single ? names.slice(0, 1) : names;
+			if (want.length === 0) return false;
+			const linked = current.filter((r) => parseValue(r).isLink).map(rawKey);
+			// 같은 값들이 이미 링크로 적혀 있으면(순서만 달라도) 그대로 둔다
+			if (linked.length === current.length && current.length === want.length && want.every((v) => linked.includes(v))) return false;
+			// 이미 링크로 적힌 값은 원문 그대로(경로 · 별칭이 붙어 있을 수 있다)
+			next = want.map((v) => current.find((r) => parseValue(r).isLink && rawKey(r) === v) ?? toLink(v));
 			break;
 		}
 		case "linkify": {
@@ -135,7 +180,7 @@ export function planNote(fm: Frontmatter | null | undefined, ops: EditOp[], prop
 	const work = clone(orig);
 	for (const op of ops) applyOp(work, op, props, ctx);
 	const changes: KeyChange[] = [];
-	const keys = Array.from(new Set(ops.map((op) => props[op.axis]).filter(Boolean)));
+	const keys = Array.from(new Set(ops.map((op) => opKey(op, props)).filter(Boolean)));
 	for (const key of keys) {
 		const had = key in orig;
 		const has = key in work;

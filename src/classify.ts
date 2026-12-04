@@ -1,0 +1,156 @@
+import { cleanTags, EditOp, rawKey } from "./edit";
+import { nfc } from "./text";
+import { AXES, AxisId, PropertyNames } from "./types";
+import { Frontmatter, readRawValues, readTags } from "./values";
+
+/**
+ * 분류 템플릿의 제안 다루기 — 옵시디언에 기대지 않는다(노드에서 시험).
+ *
+ * 템플릿이 노트에 쓰려던 머리말(before → after)에서 축별 제안을 읽고,
+ * 지금 노트의 값 · 고른 선택에 따라 실제로 고칠 내용(EditOp)을 만든다.
+ */
+
+export type ClassKey = AxisId | "tags";
+export const CLASS_KEYS: ClassKey[] = ["W", "O", "R", "D", "tags"];
+
+export interface Proposal {
+	/** 축별로 템플릿이 적으려던 값 이름(링크면 대상 이름, 아니면 글자 그대로) */
+	values: Record<AxisId, string[]>;
+	tags: string[];
+	/** 템플릿이 실제로 바꾸려던 칸 */
+	touched: ClassKey[];
+	/** 템플릿이 바꾸려던 그 밖의 속성 이름 — 허브는 쓰지 않는다 */
+	otherKeys: string[];
+}
+
+function same(a: unknown, b: unknown): boolean {
+	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** 템플릿을 돌리기 전 · 후의 머리말에서 제안을 읽는다 */
+export function readProposal(before: Frontmatter, after: Frontmatter, props: PropertyNames): Proposal {
+	const values = { W: [], O: [], R: [], D: [] } as Record<AxisId, string[]>;
+	const touched: ClassKey[] = [];
+	const mine = new Set<string>();
+	for (const axis of AXES) {
+		const key = props[axis];
+		if (!key) continue;
+		mine.add(key);
+		const names: string[] = [];
+		for (const raw of readRawValues(after, key)) {
+			const name = rawKey(raw);
+			if (name && !names.includes(name)) names.push(name);
+		}
+		values[axis] = names;
+		if (key in after !== key in before || !same(before[key], after[key])) touched.push(axis);
+	}
+	const tagsKey = props.tags;
+	let tags: string[] = [];
+	if (tagsKey) {
+		mine.add(tagsKey);
+		tags = cleanTags(readTags(after, tagsKey));
+		if (tagsKey in after !== tagsKey in before || !same(before[tagsKey], after[tagsKey])) touched.push("tags");
+	}
+	const otherKeys: string[] = [];
+	for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+		if (mine.has(key)) continue;
+		if (key in after !== key in before || !same(before[key], after[key])) otherKeys.push(key);
+	}
+	return { values, tags, touched, otherKeys };
+}
+
+export interface ClassifyOptions {
+	/** 칸마다 제안을 쓸지 */
+	use: Record<ClassKey, boolean>;
+	/** 값이 이미 있는 칸은 그대로 두고 빈 칸만 채운다 */
+	fillOnly: boolean;
+	/** Route에 값이 있어도 제안으로 바꾼다(끄면 비어 있을 때만 채운다) */
+	overwriteRoute: boolean;
+}
+
+export function defaultClassifyOptions(): ClassifyOptions {
+	return { use: { W: true, O: true, R: true, D: true, tags: true }, fillOnly: false, overwriteRoute: false };
+}
+
+/** 지금 노트의 값(색인 기록에서) */
+export interface CurrentValues {
+	values: Record<AxisId, string[]>;
+	plain: Record<AxisId, string[]>;
+	tags: string[];
+}
+
+export interface BuiltOps {
+	ops: EditOp[];
+	/** 목록(PKM 폴더)에 없어 뺀 값 */
+	dropped: { axis: AxisId; value: string }[];
+	/** 값이 이미 있어 그대로 둔 칸 */
+	kept: ClassKey[];
+}
+
+/**
+ * 제안 → 고칠 내용.
+ * - PKM 폴더에 없는 값은 쓰지 않는다(dropped로 알린다).
+ * - 제안이 빈 칸은 건드리지 않는다 — 분류가 값을 지우는 일은 없다.
+ * - Route는 따로 켜지 않는 한 비어 있을 때만 채운다(분류 템플릿은 늘 「입력」을 적는다).
+ */
+export function buildClassifyOps(
+	proposal: Proposal,
+	current: CurrentValues,
+	options: ClassifyOptions,
+	resolve: (axis: AxisId, name: string) => string | null,
+): BuiltOps {
+	const ops: EditOp[] = [];
+	const dropped: { axis: AxisId; value: string }[] = [];
+	const kept: ClassKey[] = [];
+	for (const axis of AXES) {
+		if (!options.use[axis] || !proposal.touched.includes(axis)) continue;
+		const values: string[] = [];
+		for (const name of proposal.values[axis]) {
+			const found = resolve(axis, nfc(name));
+			if (!found) dropped.push({ axis, value: name });
+			else if (!values.includes(found)) values.push(found);
+		}
+		if (values.length === 0) continue;
+		const has = current.values[axis].length + current.plain[axis].length > 0;
+		if (has && (options.fillOnly || (axis === "R" && !options.overwriteRoute))) {
+			kept.push(axis);
+			continue;
+		}
+		ops.push({ kind: "setAll", axis, values });
+	}
+	if (options.use.tags && proposal.touched.includes("tags") && proposal.tags.length > 0) {
+		if (current.tags.length > 0 && options.fillOnly) kept.push("tags");
+		else ops.push({ kind: "tags", values: proposal.tags.slice() });
+	}
+	return { ops, dropped, kept };
+}
+
+// ── 템플릿 살펴보기 ────────────────────────────────────
+
+export interface TemplateScan {
+	/** 템플릿에 적힌 바깥 주소(호스트) */
+	hosts: string[];
+	/** 실행 중에 사람에게 묻는 창을 띄운다 */
+	prompts: boolean;
+	/** 속성을 쓰는 부분(processFrontMatter)이 있다 */
+	writesFrontmatter: boolean;
+	/** 속성 말고 노트 · 파일을 직접 고칠 수 있는 부분이 있다 */
+	otherWrites: boolean;
+}
+
+/** 템플릿 글자만 보고 어림한다 — 실행하지 않는다 */
+export function scanTemplate(text: string): TemplateScan {
+	const hosts: string[] = [];
+	const re = /https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(text))) {
+		const host = m[1].toLowerCase();
+		if (!hosts.includes(host)) hosts.push(host);
+	}
+	return {
+		hosts,
+		prompts: /tp\.system\.(prompt|suggester|multi_suggester)\s*\(/.test(text),
+		writesFrontmatter: /processFrontMatter\s*\(/.test(text),
+		otherWrites: /vault\.(modify|process|append|create|delete|trash|rename)\s*\(|tp\.file\.(move|rename|create_new)\s*\(|fileManager\.(renameFile|trashFile)\s*\(/.test(text),
+	};
+}

@@ -1,5 +1,6 @@
 import { TFile, TFolder } from "obsidian";
 import { BulkModal } from "./bulk-modal";
+import { ClassifyModal } from "./classify-modal";
 import { EditOp } from "./edit";
 import type WordHubPlugin from "./main";
 import { badNameChar, NameModal } from "./name-modal";
@@ -161,6 +162,46 @@ export class HubActions {
 	linkify(records: NoteRecord[]): void {
 		const ops: EditOp[] = AXES.map((axis) => ({ kind: "linkify", axis }));
 		this.confirm(records.map((r) => r.path), ops, "글자로 적힌 값을 링크로");
+	}
+
+	// ── 템플릿으로 분류 ────────────────────────────────────
+
+	/** 분류 템플릿을 골라 두었는가 — 단추를 보일지 정한다 */
+	get canClassify(): boolean {
+		return !!this.plugin.settings.classifyTemplate.trim();
+	}
+
+	/**
+	 * 노트들을 분류 템플릿으로 — 확인 → 노트마다 템플릿 실행(제안만 받음) → 제안 미리보기 → 적용.
+	 * PKM 폴더의 값 노트 · 빼고 보는 폴더의 노트 · 템플릿 자신은 뺀다.
+	 */
+	classify(paths: string[]): void {
+		const runner = this.plugin.runner;
+		const status = runner.status();
+		if (!status.ok || !status.template) {
+			this.plugin.notice(status.reason);
+			return;
+		}
+		if (this.plugin.classifying || runner.isRunning || this.plugin.writer.isBusy) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+			return;
+		}
+		const template = status.template;
+		const files: TFile[] = [];
+		for (const path of paths) {
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (!(file instanceof TFile) || file.extension !== "md" || file.path === template.path) continue;
+			if (!this.plugin.store.inScope(nfc(file.path))) continue;
+			files.push(file);
+		}
+		if (files.length === 0) {
+			this.plugin.notice("분류할 노트가 없습니다 — PKM 폴더의 값 노트와 빼고 보는 폴더의 노트는 분류하지 않습니다.");
+			return;
+		}
+		void runner.scan(template).then((scan) => {
+			if (this.plugin.classifying) return;
+			new ClassifyModal(this.app, this.plugin, files, template, scan).open();
+		});
 	}
 
 	// ── 노트 하나 ──────────────────────────────────────────

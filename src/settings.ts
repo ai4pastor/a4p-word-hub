@@ -1,4 +1,5 @@
 import { App, PluginSettingTab, Setting, TFolder } from "obsidian";
+import { FileSuggest } from "./file-suggest";
 import { FolderSuggest } from "./folder-suggest";
 import type WordHubPlugin from "./main";
 import { describeTaxonomy, totalEntries } from "./taxonomy";
@@ -22,6 +23,7 @@ export class HubSettingTab extends PluginSettingTab {
 		this.pkmSection(containerEl);
 		this.excludeSection(containerEl);
 		this.valuesSection(containerEl);
+		this.classifySection(containerEl);
 		this.namesSection(containerEl);
 	}
 
@@ -209,6 +211,84 @@ export class HubSettingTab extends PluginSettingTab {
 					this.plugin.refreshViews();
 				}),
 			);
+	}
+
+	// ── 분류 템플릿 ────────────────────────────────────────
+
+	private classifySection(el: HTMLElement): void {
+		new Setting(el).setName("분류 템플릿").setHeading();
+		el.createEl("p", {
+			cls: "setting-item-description a4p-hub-desc",
+			text: "WORD 분류 템플릿(Templater 템플릿 노트)을 골라 두면, 허브에서 노트를 골라 「템플릿으로 분류」를 실행할 수 있습니다 — 값 없는 노트를 분류하거나, 이미 분류한 노트를 다시 분류할 때. 템플릿을 노트마다 돌려 제안을 받고, 제안을 먼저 보여 드린 뒤 「적용」을 누른 노트만 고칩니다. 허브가 밖으로 보내는 것은 없습니다 — AI 요청과 그 비용은 템플릿이 하는 일입니다.",
+		});
+		const status = createDiv({ cls: "a4p-hub-status" });
+		const runner = this.plugin.runner;
+
+		// 템플릿을 읽는 동안 다른 경로를 또 확인하면 나중 것만 보인다
+		let round = 0;
+		const verify = async (path: string): Promise<void> => {
+			const mine = ++round;
+			const st = runner.status(path);
+			const scan = st.template ? await runner.scan(st.template) : null;
+			if (mine !== round) return;
+			status.empty();
+			status.removeClass("is-ok", "is-bad");
+			if (!path.trim()) {
+				status.setText("템플릿을 고르지 않았습니다 — 「템플릿으로 분류」 단추는 보이지 않습니다.");
+				return;
+			}
+			if (!st.template || !scan) {
+				status.addClass("is-bad");
+				status.setText(`✗ 「${path}」 노트가 볼트에 없습니다.`);
+				return;
+			}
+			status.toggleClass("is-ok", st.ok);
+			status.toggleClass("is-bad", !st.ok);
+			status.setText(st.ok ? `✓ 템플릿 「${st.template.basename}」을 찾았습니다 · Templater 켜짐` : `✗ ${st.reason}`);
+			const line = (text: string) => status.createDiv({ text });
+			line(scan.hosts.length > 0 ? `※ 실행하면 노트 내용이 밖으로 나갑니다 → ${scan.hosts.join(" · ")} (비용은 템플릿에 적어 둔 열쇠로 청구)` : "※ 템플릿에서 밖으로 나가는 주소는 찾지 못했습니다.");
+			if (!scan.writesFrontmatter) line("※ 속성을 쓰는 부분(processFrontMatter)을 찾지 못했습니다 — 허브가 제안을 받지 못할 수 있습니다.");
+			if (scan.otherWrites) line("※ 속성 말고 노트 · 파일을 직접 고치는 부분이 있습니다 — 그런 쓰기는 미리 보여 주거나 되돌릴 수 없습니다.");
+			if (scan.prompts) line("※ 실행 중에 물어보는 창을 띄우는 템플릿입니다 — 여러 노트에 돌리면 노트마다 답해야 합니다.");
+		};
+
+		new Setting(el)
+			.setName("분류 템플릿 노트")
+			.setDesc("홈페이지 WORD 생성기가 만든 「Template-WORD-분류법」처럼, 실행하면 노트의 world · outcome · route · doctrine · tags 속성을 정하는 템플릿. 비워 두면 이 기능을 쓰지 않습니다.")
+			.addText((text) => {
+				text.setPlaceholder("예: 900. 설정/901. Templates/Template-WORD-분류법.md").setValue(this.plugin.settings.classifyTemplate);
+				const save = async (raw: string) => {
+					const path = nfc(raw.trim());
+					if (path === this.plugin.settings.classifyTemplate) {
+						await verify(path);
+						return;
+					}
+					// 치는 도중의 글자(아직 없는 노트)는 저장하지 않는다
+					if (path && !runner.templateFile(path)) {
+						await verify(path);
+						return;
+					}
+					this.plugin.settings.classifyTemplate = path;
+					await this.plugin.saveSettings(false);
+					this.plugin.refreshViews();
+					await verify(path);
+				};
+				text.onChange((v) => void save(v));
+				new FileSuggest(
+					this.app,
+					text.inputEl,
+					(file) => void save(file.path),
+					(file) => /templat|템플릿/i.test(file.path),
+				);
+			})
+			.addButton((b) =>
+				b
+					.setButtonText("검증")
+					.setTooltip("템플릿 노트가 있는지, Templater가 켜져 있는지, 템플릿이 어디로 요청을 보내는지 확인")
+					.onClick(() => void verify(this.plugin.settings.classifyTemplate)),
+			);
+		el.appendChild(status);
+		void verify(this.plugin.settings.classifyTemplate);
 	}
 
 	// ── 이름 ──────────────────────────────────────────────

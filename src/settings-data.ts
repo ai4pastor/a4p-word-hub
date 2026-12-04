@@ -18,6 +18,8 @@ export interface HubSettings {
 	rules: Record<AxisId, AxisRule>;
 	/** 값 자체를 바꾸는 일(만들기 · 이름 바꾸기 · 합치기) 잠금 — 값 목록의 정본이 따로 있는 볼트용 */
 	lockValues: boolean;
+	/** 분류 템플릿(Templater 템플릿 노트)의 경로. 빈 값이면 「템플릿으로 분류」를 쓰지 않는다 */
+	classifyTemplate: string;
 	sort: SortKey;
 	/** 마지막에 보던 조건 — 다시 열면 그대로 */
 	lastFilter: FilterState | null;
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	dName: "Doctrine",
 	rules: cloneRules(DEFAULT_RULES),
 	lockValues: false,
+	classifyTemplate: "",
 	sort: "date",
 	lastFilter: null,
 	savedViews: [],
@@ -118,6 +121,7 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		dName: nonEmpty(o.dName, d.dName),
 		rules,
 		lockValues: o.lockValues === true,
+		classifyTemplate: str(o.classifyTemplate, d.classifyTemplate).trim().normalize("NFC"),
 		sort: o.sort === "name" || o.sort === "mtime" ? o.sort : "date",
 		lastFilter: o.lastFilter ? normalizeFilter(o.lastFilter) : null,
 		savedViews: Array.isArray(o.savedViews)

@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, TFile } from "obsidian";
 import { applyOp, Batch, BatchItem, EditContext, EditOp, KeyChange, planNote, resolvePlain, revertChange, singleAxes } from "./edit";
 import type WordHubPlugin from "./main";
+import { ownWrite } from "./front-tap";
 import { Frontmatter } from "./values";
 
 /**
@@ -14,6 +15,8 @@ import { Frontmatter } from "./values";
 export interface PlannedNote {
 	file: TFile;
 	changes: KeyChange[];
+	/** 노트마다 고칠 내용이 다를 때(분류 제안) — 없으면 계획의 ops를 쓴다 */
+	ops?: EditOp[];
 }
 
 export interface Plan {
@@ -64,7 +67,7 @@ export class HubWriter {
 		return { single: singleAxes(this.plugin.settings.rules), resolvePlain: (axis, text) => resolvePlain(tax, axis, text) };
 	}
 
-	private frontmatter(file: TFile): Frontmatter | null {
+	frontmatter(file: TFile): Frontmatter | null {
 		return (this.app.metadataCache.getFileCache(file)?.frontmatter as Frontmatter | undefined) ?? null;
 	}
 
@@ -84,6 +87,22 @@ export class HubWriter {
 		return { ops, label, notes, unchanged };
 	}
 
+	/** 노트마다 고칠 내용이 다른 계획(분류 제안) — 계산만 한다 */
+	planEach(items: { path: string; ops: EditOp[] }[], label: string): Plan {
+		const ctx = this.context();
+		const props = this.plugin.settings.props;
+		const notes: PlannedNote[] = [];
+		let unchanged = 0;
+		for (const item of items) {
+			const file = this.app.vault.getAbstractFileByPath(item.path);
+			if (!(file instanceof TFile)) continue;
+			const changes = item.ops.length > 0 ? planNote(this.frontmatter(file), item.ops, props, ctx) : [];
+			if (changes.length > 0) notes.push({ file, changes, ops: item.ops });
+			else unchanged++;
+		}
+		return { ops: [], label, notes, unchanged };
+	}
+
 	/** 계획대로 쓴다. 노트마다 그 순간의 머리말로 다시 계산해, 미리보기 뒤에 바뀐 노트도 안전하게 다룬다 */
 	async apply(plan: Plan): Promise<ApplyResult> {
 		if (this.busy) return { written: 0, failed: [], batch: null };
@@ -97,15 +116,19 @@ export class HubWriter {
 		try {
 			for (let i = 0; i < total; i++) {
 				const { file } = plan.notes[i];
+				const ops = plan.notes[i].ops ?? plan.ops;
 				try {
 					await this.saveIfOpen(file);
 					let changes: KeyChange[] = [];
 					// processFrontMatter는 부를 때마다 fileManager에서 꺼낸다(다른 플러그인이 잠시 바꿔 끼운 함수를 타야 한다)
-					await this.app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
-						changes = planNote(fm, plan.ops, props, ctx);
-						if (changes.length === 0) return;
-						for (const op of plan.ops) applyOp(fm, op, props, ctx);
-					});
+					await this.app.fileManager.processFrontMatter(
+						file,
+						ownWrite((fm: Frontmatter) => {
+							changes = planNote(fm, ops, props, ctx);
+							if (changes.length === 0) return;
+							for (const op of ops) applyOp(fm, op, props, ctx);
+						}),
+					);
 					if (changes.length > 0) items.push({ path: file.path, changes });
 				} catch (e) {
 					console.error("A4P WORD 허브: 속성을 쓰지 못했습니다", file.path, e);
@@ -162,12 +185,15 @@ export class HubWriter {
 				}
 				try {
 					await this.saveIfOpen(file);
-					await this.app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
-						for (const c of item.changes) {
-							if (revertChange(fm, c)) result.restored++;
-							else result.skipped++;
-						}
-					});
+					await this.app.fileManager.processFrontMatter(
+						file,
+						ownWrite((fm: Frontmatter) => {
+							for (const c of item.changes) {
+								if (revertChange(fm, c)) result.restored++;
+								else result.skipped++;
+							}
+						}),
+					);
 				} catch (e) {
 					console.error("A4P WORD 허브: 되돌리지 못했습니다", item.path, e);
 					result.skipped += item.changes.length;
@@ -184,7 +210,7 @@ export class HubWriter {
 	}
 
 	/** 그 노트가 편집기에 열려 있으면 먼저 저장한다 — 치던 글이 디스크보다 앞서 있을 수 있다 */
-	private async saveIfOpen(file: TFile): Promise<void> {
+	async saveIfOpen(file: TFile): Promise<void> {
 		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
 			const view = leaf.view;
 			if (view instanceof MarkdownView && view.file?.path === file.path) {

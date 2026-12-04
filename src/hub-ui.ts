@@ -1033,6 +1033,12 @@ export class HubUI extends Component {
 				this.chip(chips, `is-tag${filter.tags.includes(t) ? " is-on" : ""}`, `#${t}`, null, () => this.mutate((f) => toggleTag(f, t)), "이 태그로 좁히기");
 			}
 		}
+		if (editable && actions.canClassify) {
+			const run = el.createEl("button", { cls: "a4p-hub-mode a4p-hub-pr-classify", text: "템플릿으로 분류" });
+			run.title = "이 노트에 분류 템플릿을 돌려 제안을 받습니다(제안을 보고 적용)";
+			run.tabIndex = -1;
+			run.addEventListener("click", () => actions.classify([path]));
+		}
 	}
 
 	/** 목록 밖 값 · 글자 값 칩을 눌렀을 때 — 가까운 값으로 바꾸기 · 링크로 바꾸기 · 빼기 */
@@ -1267,6 +1273,9 @@ export class HubUI extends Component {
 		btn("값 빼기", "고른 노트에서 값 하나를 뺍니다", () => actions.bulkRemove(recs()));
 		btn("값 바꾸기", "고른 노트의 값 하나를 다른 값으로 바꿉니다", () => actions.bulkReplace(recs()));
 		btn("단계 옮기기", "고른 노트의 Route를 정합니다", () => actions.bulkRoute(recs()));
+		if (actions.canClassify) {
+			btn("템플릿으로 분류", "고른 노트에 분류 템플릿을 돌려 제안을 받습니다(제안을 보고 적용)", () => actions.classify(recs().map((r) => r.path)));
+		}
 		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 미리보기를 보여 줍니다" });
 		if (this.selected.size < this.sorted.length) {
 			const all = el.createSpan({ cls: "a4p-hub-clear", text: `결과 ${this.sorted.length.toLocaleString()}개 모두 고르기` });
@@ -1468,7 +1477,24 @@ export class HubUI extends Component {
 		card("unknown", axisLine(h.unknown));
 		card("over", axisLine(h.over));
 		card("emptyKey", axisLine(h.emptyKey));
-		card("noWord", "네 축 어디에도 값이 없는 노트");
+		card(
+			"noWord",
+			"네 축 어디에도 값이 없는 노트",
+			this.plugin.actions.canClassify
+				? {
+						text: "템플릿으로 분류",
+						title: "값 없는 노트에 분류 템플릿을 돌려 제안을 받습니다(최근 노트부터 · 몇 개를 돌릴지 먼저 묻고, 제안을 보고 적용)",
+						run: () =>
+							this.plugin.actions.classify(
+								this.store.index
+									.list()
+									.filter((r) => !r.anyWord)
+									.sort((a, b) => b.date.localeCompare(a.date))
+									.map((r) => r.path),
+							),
+					}
+				: undefined,
+		);
 
 		this.renderUnknown(el, h);
 		const unused = AXES.reduce((n, a) => n + h.unused[a].length, 0);

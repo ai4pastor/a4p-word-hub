@@ -1,4 +1,6 @@
 import { Notice, Plugin, TFile } from "obsidian";
+import type { ClassifyModal } from "./classify-modal";
+import { FrontTap } from "./front-tap";
 import { HubModal, OLD_HUB_VIEW } from "./hub-host";
 import { HubActions } from "./hub-actions";
 import type { HubHost, HubSession, HubUI } from "./hub-ui";
@@ -7,6 +9,7 @@ import { cloneFilter, emptyFilter, FilterState } from "./query";
 import { HubSettingTab } from "./settings";
 import { HubSettings, normalizeSettings } from "./settings-data";
 import { HubStore } from "./store";
+import { TemplateRunner } from "./template-runner";
 import { HubWriter } from "./writer";
 
 /**
@@ -21,6 +24,11 @@ export default class WordHubPlugin extends Plugin {
 	session!: HubSession;
 	writer!: HubWriter;
 	actions!: HubActions;
+	/** 분류 템플릿이 쓰려는 속성을 제안으로 받는 장치 */
+	frontTap!: FrontTap;
+	runner!: TemplateRunner;
+	/** 떠 있는 「템플릿으로 분류」 창 — 한 번에 하나만 */
+	classifying: ClassifyModal | null = null;
 	/** 지금 떠 있는 화면 — 되돌리기 단추를 맞추고, 조건이 밖에서 바뀌면 다시 그린다 */
 	uis = new Set<HubUI>();
 
@@ -44,6 +52,8 @@ export default class WordHubPlugin extends Plugin {
 		this.store = new HubStore(this.app, () => this.settings);
 		this.writer = new HubWriter(this);
 		this.actions = new HubActions(this);
+		this.frontTap = new FrontTap(this.app);
+		this.runner = new TemplateRunner(this);
 
 		this.addSettingTab(new HubSettingTab(this.app, this));
 		this.addRibbonIcon("network", "WORD 허브 열기", () => this.openModal());
@@ -52,6 +62,7 @@ export default class WordHubPlugin extends Plugin {
 		this.addCommand({ id: "undo-last", name: "WORD 허브 — 마지막으로 고친 것 되돌리기", callback: () => void this.actions.undo() });
 		this.addCommand({ id: "open-from-note", name: "지금 노트의 WORD 값으로 허브 열기", callback: () => void this.openFromNote() });
 		this.addCommand({ id: "open-saved-view", name: "저장한 보기 열기", callback: () => this.pickSavedView() });
+		this.addCommand({ id: "classify-note", name: "지금 노트를 템플릿으로 분류", callback: () => void this.classifyActive() });
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
@@ -65,6 +76,8 @@ export default class WordHubPlugin extends Plugin {
 		this.unloaded = true;
 		for (const m of Array.from(this.modals)) m.close();
 		this.modals.clear();
+		this.classifying?.abort();
+		this.frontTap?.dispose();
 		if (this.saveTimer !== null) {
 			window.clearTimeout(this.saveTimer);
 			this.saveTimer = null;
@@ -119,6 +132,17 @@ export default class WordHubPlugin extends Plugin {
 		if (filter.axes.W.include.length === 0 && filter.axes.D.include.length === 0) filter.axes.O.include = rec.values.O.slice();
 		this.applyFilter(filter);
 		this.openModal();
+	}
+
+	/** 지금 연 노트 하나를 분류 템플릿으로 — 값이 없는 노트도 된다 */
+	async classifyActive(): Promise<void> {
+		const file = this.app.workspace.getActiveFile();
+		if (!(file instanceof TFile) || file.extension !== "md") {
+			this.notice("노트를 연 상태에서 실행해 주세요.");
+			return;
+		}
+		await this.store.ensureReady();
+		this.actions.classify([file.path]);
 	}
 
 	pickSavedView(): void {
