@@ -21,6 +21,19 @@ export interface PreviewHost {
 	renderProps?(el: HTMLElement, file: TFile): void;
 	/** 열림 · 닫힘 · 다른 노트로 바뀜 */
 	onChange?(): void;
+	/** 본문 글자 크기 배율(1 = 옵시디언의 본문 크기) — 읽기 · 바꾸기. 없으면 크기 단추를 만들지 않는다 */
+	getZoom?(): number;
+	setZoom?(zoom: number): void;
+}
+
+/** 본문 글자 크기 배율의 범위와 한 번에 바뀌는 폭 */
+export const ZOOM_MIN = 0.7;
+export const ZOOM_MAX = 2;
+export const ZOOM_STEP = 0.1;
+
+export function clampZoom(v: unknown): number {
+	const n = typeof v === "number" && isFinite(v) ? v : 1;
+	return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, n)) * 10) / 10;
 }
 
 interface Shown {
@@ -118,6 +131,35 @@ export class PreviewPane extends Component {
 		this.host.onChange?.();
 	}
 
+	/**
+	 * 본문 글자 키우기 · 줄이기 — 가− · 100% · 가+. 가운데 숫자를 누르면 원래 크기로.
+	 * 크기는 CSS 변수 하나로 바꾼다(본문을 다시 그리지 않아 읽던 자리가 그대로 남는다).
+	 */
+	private zoomButtons(parent: HTMLElement): void {
+		const { getZoom, setZoom, previewEl } = this.host;
+		if (!getZoom || !setZoom) return;
+		const box = parent.createDiv({ cls: "a4p-hub-pv-zoom" });
+		const minus = box.createEl("button", { cls: "a4p-hub-pv-btn a4p-hub-pv-zoombtn", text: "가−" });
+		const label = box.createEl("button", { cls: "a4p-hub-pv-btn a4p-hub-pv-zoomnow" });
+		const plus = box.createEl("button", { cls: "a4p-hub-pv-btn a4p-hub-pv-zoombtn", text: "가+" });
+		minus.title = "본문 글자 줄이기";
+		plus.title = "본문 글자 키우기";
+		label.title = "원래 크기로";
+		for (const b of [minus, label, plus]) b.tabIndex = -1;
+		const apply = (zoom: number, save: boolean) => {
+			const z = clampZoom(zoom);
+			previewEl.style.setProperty("--hub-pv-zoom", String(z));
+			label.setText(`${Math.round(z * 100)}%`);
+			minus.disabled = z <= ZOOM_MIN;
+			plus.disabled = z >= ZOOM_MAX;
+			if (save) setZoom(z);
+		};
+		minus.addEventListener("click", () => apply(clampZoom(getZoom()) - ZOOM_STEP, true));
+		plus.addEventListener("click", () => apply(clampZoom(getZoom()) + ZOOM_STEP, true));
+		label.addEventListener("click", () => apply(1, true));
+		apply(getZoom(), false);
+	}
+
 	/** 속성만 바뀌었을 때 — 본문은 그대로 두고 속성 칸만 다시 그린다 */
 	refreshProps(): void {
 		if (!this.current || !this.propsEl) return;
@@ -150,6 +192,7 @@ export class PreviewPane extends Component {
 		const titleEl = header.createSpan({ cls: "a4p-hub-pv-title", text: p.file.basename });
 		titleEl.title = p.file.path;
 		const actions = header.createDiv({ cls: "a4p-hub-pv-actions" });
+		this.zoomButtons(actions);
 		const openBtn = actions.createEl("button", { cls: "a4p-hub-pv-btn mod-cta", text: "열기" });
 		openBtn.title = "새 탭으로 열기 (Enter)";
 		openBtn.addEventListener("click", () => this.host.openNote(p.file));

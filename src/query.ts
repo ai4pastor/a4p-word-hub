@@ -196,6 +196,36 @@ export function issuesOf(rec: NoteRecord, tax: Taxonomy, rules: Record<AxisId, A
 	return out;
 }
 
+export interface IssueDetail {
+	/** 어느 축의 일인가 — 값 없는 노트처럼 축이 없으면 null */
+	axis: AxisId | null;
+	/** 걸린 값(또는 「3개」 같은 짧은 까닭). 빈 칸이면 "" */
+	text: string;
+}
+
+/** 그 노트가 그 점검에 왜 걸렸는지 — 목록의 줄에서 까닭을 보여 줄 때 쓴다 */
+export function issueDetail(rec: NoteRecord, kind: IssueKind, tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): IssueDetail[] {
+	const out: IssueDetail[] = [];
+	if (kind === "noWord") return rec.anyWord ? out : [{ axis: null, text: "" }];
+	const canon = tax.canon;
+	for (const axis of AXES) {
+		const n = rec.values[axis].length + rec.plain[axis].length;
+		if (kind === "plain") for (const t of rec.plain[axis]) out.push({ axis, text: t });
+		else if (kind === "unknown") {
+			for (const v of rec.values[axis]) if (!isKnown(tax, axis, v)) out.push({ axis, text: v });
+		} else if (kind === "offList") {
+			if (!canonCovers(canon, axis)) continue;
+			for (const v of rec.values[axis]) if (offCanon(canon, axis, v)) out.push({ axis, text: v });
+			for (const t of rec.plain[axis]) if (offCanonPlain(canon, axis, t)) out.push({ axis, text: t });
+		} else if (kind === "over") {
+			if (rec.anyWord && n > rules[axis].max) out.push({ axis, text: `${n}개` });
+		} else if (kind === "emptyKey") {
+			if (n === 0 && rec.hasKey[axis] && rules[axis].min > 0) out.push({ axis, text: "" });
+		}
+	}
+	return out;
+}
+
 export interface HealthSummary {
 	/** 문제 종류별 노트 수 */
 	notes: Record<IssueKind, number>;

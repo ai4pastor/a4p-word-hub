@@ -18,6 +18,7 @@ import {
 	healthSummary,
 	HealthSummary,
 	isEmptyFilter,
+	issueDetail,
 	IssueKind,
 	parseQuery,
 	QueryResult,
@@ -31,7 +32,7 @@ import {
 	toggleYear,
 } from "./query";
 import { describeTaxonomy, findEntry } from "./taxonomy";
-import { compareKo, displayTitle, displayValue } from "./text";
+import { compareFolders, compareKo, displayTitle, displayValue, isNumberedFolder } from "./text";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, NoteRecord } from "./word-index";
@@ -60,6 +61,10 @@ export interface HubSession {
 	expanded: Set<string>;
 	/** 점검 카드를 펼쳐 두었는가 */
 	healthOpen: boolean;
+	/** 목록 줄에 폴더 · 값 · 태그 칸을 보일지 */
+	detail: boolean;
+	/** 미리보기 본문 글자 크기 배율(1 = 옵시디언의 본문 크기) */
+	previewZoom: number;
 	/** 지금 보기 — 목록 · 지도 · 교차표 · 흐름 */
 	view: ViewKind;
 	/** 교차표의 줄 · 칸 축 */
@@ -333,6 +338,11 @@ export class HubUI extends Component {
 				rowSelector: ".a4p-hub-row",
 				openNote: (file) => this.openNote(file),
 				renderProps: (el, file) => this.renderProps(el, file),
+				getZoom: () => this.session.previewZoom,
+				setZoom: (zoom) => {
+					this.session.previewZoom = zoom;
+					this.plugin.saveSessionSoon();
+				},
 			}),
 		);
 
@@ -715,13 +725,21 @@ export class HubUI extends Component {
 			isOn: (k: K) => boolean,
 			label: (k: K) => string,
 			onClick: (k: K) => void,
+			/** 고른 것을 맨 위로 올리지 않고 받은 순서를 지킨다(폴더처럼 자리가 정해진 목록) */
+			keepOrder = false,
 		) => {
 			if (entries.length === 0) return;
 			sec.createDiv({ cls: "a4p-hub-subhead", text: title });
 			const expanded = this.session.expanded.has(key);
 			const on = entries.filter(([k]) => isOn(k));
 			const rest = entries.filter(([k]) => !isOn(k));
-			const visible = expanded ? [...on, ...rest] : [...on, ...rest.slice(0, Math.max(0, top - on.length))];
+			const visible = keepOrder
+				? expanded
+					? entries
+					: entries.filter(([k], i) => i < top || isOn(k))
+				: expanded
+					? [...on, ...rest]
+					: [...on, ...rest.slice(0, Math.max(0, top - on.length))];
 			const box = sec.createDiv({ cls: expanded ? "a4p-hub-scroll" : "" });
 			for (const [k, n] of visible) {
 				const el = box.createDiv({ cls: "a4p-hub-fv" });
@@ -733,9 +751,21 @@ export class HubUI extends Component {
 			this.moreRow(sec, key, entries.length, visible.length);
 		};
 
-		const folders = Array.from(res.facets.folders.entries()).sort((a, b) => b[1] - a[1] || compareKo(a[0], b[0]));
+		// 폴더는 탐색기처럼 번호순(000 → 900) → 나머지 이름순. 번호 붙은 폴더는 접어도 모두 보인다(12개까지)
+		const folders = Array.from(res.facets.folders.entries());
 		for (const d of f.folders) if (!res.facets.folders.has(d)) folders.push([d, 0]);
-		simple("folder", "폴더", folders, TOP_FOLDERS, (k) => f.folders.includes(k), (k) => `📁 ${k || "볼트 맨 위"}`, (k) => this.mutate((x) => toggleFolder(x, k)));
+		folders.sort((a, b) => compareFolders(a[0], b[0]));
+		const numbered = folders.filter(([k]) => isNumberedFolder(k)).length;
+		simple(
+			"folder",
+			"폴더",
+			folders,
+			Math.max(TOP_FOLDERS, Math.min(12, numbered)),
+			(k) => f.folders.includes(k),
+			(k) => `📁 ${k || "볼트 맨 위"}`,
+			(k) => this.mutate((x) => toggleFolder(x, k)),
+			true,
+		);
 
 		const years = Array.from(res.facets.years.entries()).sort((a, b) => b[0] - a[0]);
 		for (const y of f.years) if (!res.facets.years.has(y)) years.push([y, 0]);
@@ -791,6 +821,10 @@ export class HubUI extends Component {
 		const f = this.session.filter;
 		const res = this.result;
 		if (!res) return;
+		// 조건이 걸려 있으면 이 줄이 「지금 조건」 — 아래 「함께 쓰인 값」(더 좁힐 후보)과 한눈에 갈리게 크고 진하게 그린다
+		const filtered = !isEmptyFilter(f);
+		el.toggleClass("has-filter", filtered);
+		if (filtered) el.createSpan({ cls: "a4p-hub-rowlabel", text: "지금 조건" });
 		const chips = el.createDiv({ cls: "a4p-hub-chips" });
 		if (f.scope) {
 			const scope = f.scope;
@@ -844,7 +878,8 @@ export class HubUI extends Component {
 		el.empty();
 		const res = this.result;
 		if (!res || res.co.length === 0 || isEmptyFilter(this.session.filter) || res.hits.length < 2) return;
-		el.createSpan({ cls: "a4p-hub-co-label", text: "함께 쓰인 값" });
+		const label = el.createSpan({ cls: "a4p-hub-rowlabel a4p-hub-co-label", text: "함께 쓰인 값" });
+		label.title = "지금 결과의 노트들이 함께 가진 값 — 누르면 조건에 더해 더 좁힙니다";
 		const chips = el.createDiv({ cls: "a4p-hub-chips" });
 		// 좁은 칸에서 목록을 밀어내지 않게 처음에는 몇 개만 — 나머지는 「+N」으로 펼친다
 		const expanded = this.session.expanded.has("co");
@@ -868,6 +903,8 @@ export class HubUI extends Component {
 		const el = this.listEl;
 		el.empty();
 		this.rendered = 0;
+		el.toggleClass("is-detail", this.session.detail);
+		el.toggleClass("has-why", this.session.detail && !!this.session.filter.issue);
 		if (this.sorted.length === 0) {
 			const box = el.createDiv({ cls: "a4p-hub-empty" });
 			if (this.store.index.size === 0) {
@@ -889,6 +926,7 @@ export class HubUI extends Component {
 			}
 			return;
 		}
+		if (this.session.detail) this.colHead();
 		this.appendRows(Math.max(ROW_CHUNK, atLeast));
 	}
 
@@ -933,6 +971,7 @@ export class HubUI extends Component {
 
 		const title = row.createSpan({ cls: "a4p-hub-title", text: displayTitle(rec.title) });
 		title.title = rec.path;
+		if (this.session.detail) this.rowCells(row, rec);
 
 		const r = rec.values.R[0];
 		const rEl = row.createSpan({ cls: "a4p-hub-rpill" });
@@ -944,6 +983,55 @@ export class HubUI extends Component {
 			rEl.addClass("is-none");
 		}
 		return row;
+	}
+
+	/**
+	 * 줄의 속성 칸들 — 폴더 · Outcome · D · 태그를 저마다 제 칸에(줄마다 같은 자리에 와야 세로로 훑어 읽힌다).
+	 * 점검으로 모은 목록이면 제목 바로 뒤에 「걸린 까닭」 칸이 하나 더 선다.
+	 * 값이 없는 칸도 빈 칸으로 만든다 — 빼면 뒤 칸들이 앞으로 당겨져 줄이 어긋난다.
+	 */
+	private rowCells(row: HTMLElement, rec: NoteRecord): void {
+		const tax = this.store.taxonomy;
+		// 칸은 줄 높이를 꽉 채우고(바탕 띠가 위아래로 이어지게) 글자는 안쪽 span에 둔다(넘치면 말줄임)
+		const cell = (kind: string, text: string, title: string): HTMLElement => {
+			const el = row.createSpan({ cls: `a4p-hub-c a4p-hub-c-${kind}` });
+			if (title) el.title = title;
+			return el.createSpan({ cls: "a4p-hub-c-t", text });
+		};
+		const issue = this.session.filter.issue;
+		if (issue) {
+			const parts = issueDetail(rec, issue, tax, this.plugin.settings.rules).map((d) => [d.axis ? this.axisName(d.axis) : "", d.text].filter(Boolean).join(" "));
+			const text = issue === "noWord" ? (parts.length > 0 || !rec.anyWord ? "값 없음" : "") : parts.length > 2 ? `${parts.slice(0, 2).join(" · ")} +${parts.length - 2}` : parts.join(" · ");
+			cell("why", text, text ? `${ISSUE_LABEL[issue]} — ${parts.join(" · ") || text}` : "");
+		}
+		// 폴더: 길면 앞을 줄이고 끝(노트가 든 폴더)이 보이게 — 전체 경로는 마우스를 올리면
+		const path = cell("path", "", rec.path);
+		path.addClass("a4p-hub-c-tail");
+		path.createEl("bdi", { text: rec.folder || "볼트 맨 위" });
+		const bare = (axis: AxisId, v: string) => tax.byValue[axis].get(v)?.bare ?? v;
+		const some = (list: string[], max: number) => (list.length > max ? `${list.slice(0, max).join(" · ")} +${list.length - max}` : list.join(" · "));
+		const o = [...rec.values.O.map((v) => bare("O", v)), ...rec.plain.O];
+		cell("o", some(o, 2), o.length > 0 ? `${this.axisName("O")}: ${o.join(" · ")}` : "");
+		const d = [...rec.values.D.map((v) => bare("D", v)), ...rec.plain.D];
+		cell("d", some(d, 3), d.length > 0 ? `${this.axisName("D")}: ${d.join(" · ")}` : "");
+		const tags = rec.tags.map((t) => `#${t}`);
+		cell("tags", some(tags, 3), tags.join(" "));
+	}
+
+	/** 목록 맨 위의 칸 이름 줄 — 줄과 같은 칸 나눔을 쓴다(목록 안에 두어 스크롤 막대 폭만큼 어긋나지 않게) */
+	private colHead(): void {
+		const head = this.listEl.createDiv({ cls: "a4p-hub-colhead" });
+		const col = (cls: string, text: string) => head.createSpan({ cls, text });
+		col("", "");
+		col("", "날짜");
+		col("a4p-hub-wcol", "영역");
+		col("", "제목");
+		if (this.session.filter.issue) col("a4p-hub-c a4p-hub-c-why", "걸린 까닭");
+		col("a4p-hub-c a4p-hub-c-path", "폴더");
+		col("a4p-hub-c a4p-hub-c-o", this.axisName("O"));
+		col("a4p-hub-c a4p-hub-c-d", this.axisName("D"));
+		col("a4p-hub-c a4p-hub-c-tags", "태그");
+		col("", "단계");
 	}
 
 	private rowRecord(e: Event): NoteRecord | null {
@@ -1168,6 +1256,13 @@ export class HubUI extends Component {
 			none.addEventListener("click", () => this.clearChecks());
 		}
 		el.createSpan({ cls: "a4p-hub-listhead-hint", text: `네모 칸을 끌면 여러 줄 · ${KEY.shift}+클릭은 사이를 모두` });
+		const detail = el.createSpan({ cls: "a4p-hub-clear a4p-hub-listhead-detail", text: this.session.detail ? "제목만 보기" : "폴더 · 값도 보기" });
+		detail.title = this.session.detail ? "폴더 · 값 · 태그 칸을 접고 제목을 넓게 봅니다" : "줄마다 폴더 · Outcome · D · 태그를 칸을 맞춰 함께 보입니다";
+		detail.addEventListener("click", () => {
+			this.session.detail = !this.session.detail;
+			this.plugin.saveSessionSoon();
+			this.reload();
+		});
 	}
 
 	private checkAll(): void {
@@ -1778,7 +1873,8 @@ export class HubUI extends Component {
 		const row = Array.from(this.listEl.querySelectorAll<HTMLElement>(".a4p-hub-row")).find((r) => r.dataset.path === rec.path);
 		if (row) {
 			const top = row.offsetTop - this.listEl.offsetTop;
-			if (top < this.listEl.scrollTop) this.listEl.scrollTop = top;
+			const headH = this.listEl.querySelector<HTMLElement>(".a4p-hub-colhead")?.offsetHeight ?? 0;
+			if (top - headH < this.listEl.scrollTop) this.listEl.scrollTop = top - headH;
 			else if (top + row.offsetHeight > this.listEl.scrollTop + this.listEl.clientHeight) this.listEl.scrollTop = top + row.offsetHeight - this.listEl.clientHeight;
 		}
 		const file = this.app.vault.getAbstractFileByPath(rec.path);

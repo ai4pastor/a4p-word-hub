@@ -663,7 +663,8 @@ body {
 	overflow-y: auto;
 	padding: 14px 18px 40px;
 	user-select: text;
-	font-size: var(--font-text-size);
+	/* 머리줄의 가− · 가+ 로 배율을 바꾼다 — 제목 · 코드 글자는 본문에 견준 크기라 함께 따라온다 */
+	font-size: calc(var(--font-text-size) * var(--hub-pv-zoom, 1));
 }
 
 .a4p-hub-pv-body .a4p-hub-empty {
@@ -1755,6 +1756,9 @@ body {
 	--h5-size: 1em;
 	--h6-size: 1em;
 	--heading-spacing: 1.4em;
+	/* 표 글자는 옵시디언이 고정 크기로 준다 — 본문에 견준 크기로 바꿔 글자 배율을 따라오게 한다 */
+	--table-text-size: 1em;
+	--table-header-size: 1em;
 }
 
 .a4p-hub .a4p-hub-pv-body h1 { font-size: 1.28em; }
@@ -1994,4 +1998,276 @@ body.is-mobile .a4p-hub-cb {
 	content: "≠ ";
 	color: var(--hub-warn-ink);
 	font-weight: var(--font-semibold);
+}
+
+/* ── 목록 줄의 속성 칸: 폴더 · Outcome · D · 태그 ──
+   줄마다 같은 자리에 와야 세로로 훑어 읽힌다 — 표처럼 칸을 나눈다. 칸 폭은 변수로 두고,
+   가운데 구역이 좁아지면(미리보기를 열었을 때 등) 덜 급한 칸부터 접는다(빈 값을 주면 그 칸이 칸 나눔에서 빠진다).
+   칸 구분은 선이 아니라 바탕 띠로 한다(2026-12-04 시안 C): 폴더 · D 칸에 옅은 바탕을 번갈아 깔아
+   세로로 긴 띠가 칸 덩어리를 보여 준다. 칸 이름은 축 색. */
+
+.a4p-hub-mid {
+	container-type: inline-size;
+	container-name: a4phubmid;
+}
+
+.a4p-hub-list.is-detail {
+	--hub-c-why: ;
+	--hub-c-path: minmax(130px, 1.5fr);
+	--hub-c-o: minmax(64px, 0.7fr);
+	--hub-c-d: minmax(100px, 1.3fr);
+	--hub-c-tags: minmax(84px, 1.1fr);
+	--hub-band: rgba(var(--mono-rgb-100, 128, 128, 128), 0.05);
+}
+
+.a4p-hub-list.is-detail.has-why {
+	--hub-c-why: minmax(120px, 1.3fr);
+}
+
+.a4p-hub:not(.is-compact) .a4p-hub-list.is-detail .a4p-hub-row,
+.a4p-hub:not(.is-compact) .a4p-hub-list.is-detail .a4p-hub-colhead {
+	grid-template-columns: 16px 62px 64px minmax(150px, 2.4fr) var(--hub-c-why) var(--hub-c-path) var(--hub-c-o) var(--hub-c-d) var(--hub-c-tags) 46px;
+	/* 위아래 여백은 줄이 아니라 높이로 — 띠가 줄과 줄 사이에서 끊기지 않게 */
+	padding-top: 0;
+	padding-bottom: 0;
+}
+
+.a4p-hub:not(.is-compact) .a4p-hub-list.is-detail .a4p-hub-row {
+	min-height: 31px;
+}
+
+/* 칸: 줄 높이를 꽉 채운다. 띠 칸은 옆 칸과의 틈(10px)을 반씩 덮어 글자가 띠 가장자리에 붙지 않게 한다 */
+.a4p-hub-c {
+	align-self: stretch;
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-c-t {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-c-path,
+.a4p-hub-c-d {
+	margin: 0 -5px;
+	padding: 0 10px;
+	background: var(--hub-band);
+}
+
+/* 폴더: 길면 앞을 줄이고 끝(노트가 든 폴더)이 보이게 — 글 흐름을 오른쪽부터로 두면 넘친 앞쪽이 잘린다 */
+.a4p-hub-c-tail {
+	direction: rtl;
+	text-align: left;
+}
+
+.a4p-hub-row .a4p-hub-c-path::before {
+	content: "📁";
+	flex-shrink: 0;
+	margin-right: 6px;
+	font-size: 0.9em;
+	opacity: 0.6;
+}
+
+.a4p-hub-row .a4p-hub-c-o {
+	color: var(--hub-o-ink);
+}
+
+.a4p-hub-row .a4p-hub-c-d {
+	color: var(--hub-d-ink);
+}
+
+.a4p-hub-row .a4p-hub-c-why {
+	color: var(--hub-warn-ink);
+	font-weight: var(--font-semibold);
+}
+
+/* 칸 이름 줄 — 목록 맨 위에 붙어 있다 */
+.a4p-hub-colhead {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: grid;
+	align-items: center;
+	gap: 10px;
+	min-height: 27px;
+	padding: 0 14px 0 10px;
+	border-bottom: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
+	background: var(--background-primary);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	white-space: nowrap;
+}
+
+.a4p-hub-colhead > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--text-muted);
+}
+
+.a4p-hub-colhead > .a4p-hub-c-o {
+	color: var(--hub-o-ink);
+}
+
+.a4p-hub-colhead > .a4p-hub-c-d {
+	color: var(--hub-d-ink);
+}
+
+.a4p-hub-colhead .a4p-hub-wcol,
+.a4p-hub-colhead > span:last-child {
+	text-align: center;
+}
+
+/* 좁아지면 태그 → Outcome → D → 폴더 순으로 접는다 */
+@container a4phubmid (max-width: 1080px) {
+	.a4p-hub-list.is-detail { --hub-c-tags: ; }
+	.a4p-hub-list.is-detail .a4p-hub-c-tags { display: none; }
+}
+
+@container a4phubmid (max-width: 920px) {
+	.a4p-hub-list.is-detail { --hub-c-o: ; }
+	.a4p-hub-list.is-detail .a4p-hub-c-o { display: none; }
+	/* Outcome이 접히면 폴더와 D가 맞닿는다 — 띠가 하나로 붙어 보이지 않게 D의 띠를 걷는다 */
+	.a4p-hub-list.is-detail .a4p-hub-c-d { background: transparent; }
+}
+
+@container a4phubmid (max-width: 780px) {
+	.a4p-hub-list.is-detail { --hub-c-d: ; }
+	.a4p-hub-list.is-detail .a4p-hub-c-d { display: none; }
+}
+
+@container a4phubmid (max-width: 600px) {
+	.a4p-hub-list.is-detail { --hub-c-path: ; }
+	.a4p-hub-list.is-detail .a4p-hub-c-path { display: none; }
+}
+
+/* 아주 좁은 화면(폰)은 제목만 */
+.a4p-hub.is-compact .a4p-hub-c,
+.a4p-hub.is-compact .a4p-hub-colhead {
+	display: none;
+}
+
+.a4p-hub-listhead-detail {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.a4p-hub.is-narrow .a4p-hub-listhead-detail {
+	margin-left: auto;
+}
+
+/* ── 미리보기 본문 글자 키우기 · 줄이기 ── */
+
+.a4p-hub-pv-zoom {
+	display: flex;
+	align-items: center;
+	margin-right: 4px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	overflow: hidden;
+}
+
+.a4p-hub .a4p-hub-pv-zoom button.a4p-hub-pv-btn {
+	height: 26px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub .a4p-hub-pv-zoom button.a4p-hub-pv-btn:hover:not(:disabled) {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.a4p-hub .a4p-hub-pv-zoom button.a4p-hub-pv-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.a4p-hub .a4p-hub-pv-zoom button.a4p-hub-pv-zoomnow {
+	min-width: 46px;
+	border-left: 1px solid var(--background-modifier-border);
+	border-right: 1px solid var(--background-modifier-border);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ── 지금 조건(위) ↔ 함께 쓰인 값(아래) ──
+   둘 다 값 칩이라 같은 모양이면 섞여 보인다. 위는 「이미 건 조건」이라 크고 진하게 · 바탕을 깔고,
+   아래는 「더 좁힐 후보」라 작고 흐리게 둔다. 앞머리 글자는 같은 폭으로 맞춰 두 줄이 표처럼 읽히게 한다. */
+
+.a4p-hub-rowlabel {
+	flex-shrink: 0;
+	width: 74px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
+}
+
+.a4p-hub-active.has-filter {
+	align-items: center;
+	padding: 10px 14px;
+	background: var(--background-secondary);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.a4p-hub-active.has-filter .a4p-hub-rowlabel {
+	color: var(--text-normal);
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-active.has-filter .a4p-hub-chips {
+	gap: 7px;
+}
+
+.a4p-hub-active.has-filter .a4p-hub-chip {
+	padding: 4px 12px;
+	border-width: 1.5px;
+	border-color: var(--text-muted);
+	background: var(--background-modifier-hover);
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-active.has-filter .a4p-hub-chip.is-W { border-color: rgb(var(--hub-w)); background: rgba(var(--hub-w), 0.24); }
+.a4p-hub-active.has-filter .a4p-hub-chip.is-O { border-color: rgb(var(--hub-o)); background: rgba(var(--hub-o), 0.24); }
+.a4p-hub-active.has-filter .a4p-hub-chip.is-R { border-color: rgb(var(--hub-r)); background: rgba(var(--hub-r), 0.24); }
+.a4p-hub-active.has-filter .a4p-hub-chip.is-D { border-color: rgb(var(--hub-d)); background: rgba(var(--hub-d), 0.24); }
+
+.a4p-hub-active.has-filter .a4p-hub-chip.is-off {
+	border-style: dashed;
+	background: transparent;
+}
+
+.a4p-hub-active.has-filter .a4p-hub-count {
+	padding-top: 0;
+}
+
+.a4p-hub-co {
+	align-items: center;
+	gap: 10px;
+	padding: 7px 14px;
+}
+
+.a4p-hub-co .a4p-hub-co-label {
+	padding-top: 0;
+	color: var(--text-faint);
+}
+
+.a4p-hub-co .a4p-hub-chip {
+	padding: 1px 8px;
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-co .a4p-hub-chip-label {
+	color: var(--text-muted);
 }

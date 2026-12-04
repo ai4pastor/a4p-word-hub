@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dateFromName, dateFromProperty, shortDate } from "../src/note-meta";
-import { displayTitle, displayValue } from "../src/text";
+import { compareFolders, displayTitle, displayValue } from "../src/text";
 import { DEFAULT_PROPS } from "../src/types";
 import { buildRecord, dominantAxis, WordIndex } from "../src/word-index";
 import { L, note } from "./helpers";
@@ -148,5 +148,32 @@ describe("폰에서도 켜지는 코드", () => {
 		expect(displayTitle("2024_01 계획")).toBe("2024_01 계획");
 		expect(displayTitle("_앞뒤_")).toBe("앞뒤");
 		expect(dateFromName("회의록12026-03-01")).toBeNull();
+	});
+});
+
+describe("폴더 줄 세우기", () => {
+	it("번호 붙은 폴더가 000부터 차례로, 그다음 나머지 이름순, 볼트 맨 위는 끝", () => {
+		const list = ["100. notes", "800. Readwise", "400. Education & Ministry", "200. Projects", "700. Reference", "300. Sermons", "500. Writings", "Hermes", "", "Openclaw", "000. inbox", "600. Personal & Family", "900. Settings", "가족"];
+		expect(list.slice().sort(compareFolders)).toEqual([
+			"000. inbox",
+			"100. notes",
+			"200. Projects",
+			"300. Sermons",
+			"400. Education & Ministry",
+			"500. Writings",
+			"600. Personal & Family",
+			"700. Reference",
+			"800. Readwise",
+			"900. Settings",
+			// 번호 없는 폴더는 이름순 — 한국어 차례에서는 한글이 영문보다 앞이다
+			"가족",
+			"Hermes",
+			"Openclaw",
+			"",
+		]);
+	});
+
+	it("번호는 숫자 크기로 견준다(2가 10보다 앞)", () => {
+		expect(["10. 열", "2. 둘", "1. 하나"].sort(compareFolders)).toEqual(["1. 하나", "2. 둘", "10. 열"]);
 	});
 });

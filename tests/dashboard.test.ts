@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canonDrift, canonKey, describeCanon, offCanon, offCanonPlain, parseDashboard } from "../src/dashboard";
-import { compileFilter, emptyFilter, healthSummary, issuesOf, runQuery } from "../src/query";
+import { compileFilter, emptyFilter, healthSummary, issueDetail, issuesOf, runQuery } from "../src/query";
 import { DEFAULT_SETTINGS, renameInSettings } from "../src/settings-data";
 import { AXIS_WORD } from "../src/types";
 import { L, note, sampleTaxonomy } from "./helpers";
@@ -150,6 +150,24 @@ describe("대시보드에 없는 값", () => {
 		expect(h.canonExtra.W).toEqual([]);
 		expect(h.canonMissing.W).toEqual([]);
 		expect(canonDrift(sampleTaxonomy())).toEqual({ missing: { W: [], O: [], R: [], D: [] }, extra: { W: [], O: [], R: [], D: [] } });
+	});
+
+	it("줄마다 왜 걸렸는지 — 어느 축의 어떤 값인지", () => {
+		expect(issueDetail(notes[0], "offList", tax)).toEqual([]);
+		expect(issueDetail(notes[1], "offList", tax)).toEqual([{ axis: "D", text: "🔖성령님" }]);
+		expect(issueDetail(notes[2], "offList", tax)).toEqual([
+			{ axis: "W", text: "📩 207 새로 지은 영역" },
+			{ axis: "D", text: "🔖성령님" },
+		]);
+		expect(issueDetail(notes[2], "unknown", tax)).toEqual([{ axis: "W", text: "📩 207 새로 지은 영역" }]);
+		expect(issueDetail(notes[3], "offList", tax)).toEqual([{ axis: "R", text: "[[[[📝입력]]]]" }]);
+		expect(issueDetail(notes[4], "plain", tax)).toEqual([{ axis: "O", text: "🏷️ 연구" }]);
+		const empty = note("빈 칸", { world: L("📩 101 조직신학"), outcome: null });
+		expect(issueDetail(empty, "emptyKey", tax)).toEqual([{ axis: "O", text: "" }]);
+		const many = note("많음", { route: [L("📝입력"), L("📝완료")] });
+		expect(issueDetail(many, "over", tax)).toEqual([{ axis: "R", text: "2개" }]);
+		expect(issueDetail(note("없음", null), "noWord", tax)).toEqual([{ axis: null, text: "" }]);
+		expect(issueDetail(notes[0], "noWord", tax)).toEqual([]);
 	});
 
 	it("조건으로 걸면 그런 노트만 모인다", () => {

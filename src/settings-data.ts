@@ -37,6 +37,10 @@ export interface HubSettings {
 export interface UiState {
 	view: "list" | "map" | "cross" | "board";
 	healthOpen: boolean;
+	/** 목록 줄에 폴더 · 값 · 태그 칸을 보일지 */
+	detail: boolean;
+	/** 미리보기 본문 글자 크기 배율(0.7 ~ 2, 1 = 옵시디언의 본문 크기) */
+	previewZoom: number;
 	cross: { row: AxisId; col: AxisId };
 	openGroups: string[];
 	expanded: string[];
@@ -60,7 +64,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	sort: "date",
 	lastFilter: null,
 	savedViews: [],
-	ui: { view: "list", healthOpen: false, cross: { row: "O", col: "R" }, openGroups: [], expanded: [] },
+	ui: { view: "list", healthOpen: false, detail: true, previewZoom: 1, cross: { row: "O", col: "R" }, openGroups: [], expanded: [] },
 };
 
 function cloneRules(r: Record<AxisId, AxisRule>): Record<AxisId, AxisRule> {
@@ -104,6 +108,8 @@ export function normalizeSettings(raw: unknown): HubSettings {
 	const ui: UiState = {
 		view: u.view === "map" || u.view === "cross" || u.view === "board" ? u.view : "list",
 		healthOpen: u.healthOpen === true,
+		detail: u.detail !== false,
+		previewZoom: Math.round(Math.min(2, Math.max(0.7, typeof u.previewZoom === "number" && isFinite(u.previewZoom) ? u.previewZoom : 1)) * 10) / 10,
 		cross: crossRow === crossCol ? { row: "O", col: "R" } : { row: crossRow, col: crossCol },
 		openGroups: strList(u.openGroups),
 		expanded: strList(u.expanded),

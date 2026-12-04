@@ -75,3 +75,22 @@ const KO = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 export function compareKo(a: string, b: string): number {
 	return KO.compare(a, b);
 }
+
+/** 번호로 시작하는 폴더 이름인가 — 「000. inbox」 · 「100. notes」 */
+export function isNumberedFolder(name: string): boolean {
+	return /^\d/.test(name);
+}
+
+/**
+ * 폴더를 탐색기처럼 줄 세운다: 번호로 시작하는 폴더(000 → 100 → … → 900)가 먼저, 그다음 나머지를 이름순으로,
+ * 볼트 맨 위("")는 맨 끝. 노트 수로 줄 세우면 볼 때마다 자리가 달라져 찾기 어렵다.
+ */
+export function compareFolders(a: string, b: string): number {
+	if (a === b) return 0;
+	if (a === "") return 1;
+	if (b === "") return -1;
+	const na = isNumberedFolder(a);
+	const nb = isNumberedFolder(b);
+	if (na !== nb) return na ? -1 : 1;
+	return KO.compare(a, b);
+}

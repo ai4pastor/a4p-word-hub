@@ -47,6 +47,8 @@ export default class WordHubPlugin extends Plugin {
 			openGroups: new Set(this.settings.ui.openGroups),
 			expanded: new Set(this.settings.ui.expanded),
 			healthOpen: this.settings.ui.healthOpen,
+			detail: this.settings.ui.detail,
+			previewZoom: this.settings.ui.previewZoom,
 			view: this.settings.ui.view,
 			cross: { ...this.settings.ui.cross },
 			last: null,
@@ -319,6 +321,8 @@ export default class WordHubPlugin extends Plugin {
 		this.settings.ui = {
 			view: this.session.view,
 			healthOpen: this.session.healthOpen,
+			detail: this.session.detail,
+			previewZoom: this.session.previewZoom,
 			cross: { ...this.session.cross },
 			openGroups: Array.from(this.session.openGroups),
 			expanded: Array.from(this.session.expanded),
