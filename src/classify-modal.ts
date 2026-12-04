@@ -280,6 +280,7 @@ export class ClassifyModal extends Modal {
 		else if (changes.length === 0) note("바뀔 것 없음 — 지금 값이 제안과 같거나, 위에서 고른 대로 그대로 둡니다.");
 		if (built && built.dropped.length > 0) note(`PKM 폴더에 없는 값이라 뺌: ${built.dropped.map((d) => d.value).join(" · ")}`, true);
 		if (built && built.kept.length > 0) note(`값이 있어 그대로 둠: ${built.kept.map((k) => this.axisLabel(k)).join(" · ")}`);
+		if (built && built.empty.length > 0) note(`템플릿이 고르지 못한 칸(그대로 둠): ${built.empty.map((k) => this.axisLabel(k)).join(" · ")}`);
 		if (result.proposal && result.proposal.otherKeys.length > 0) note(`템플릿이 바꾸려던 다른 속성(허브는 쓰지 않음): ${result.proposal.otherKeys.join(" · ")}`);
 		if (result.wroteDirectly) note("⚠ 템플릿이 이 노트를 직접 고쳤습니다 — 허브가 받지 못한 쓰기라 되돌리기 기록에 없습니다.", true);
 		// 템플릿이 띄운 알림: 제안을 못 받았을 때는 모두, 받았을 때는 경고만

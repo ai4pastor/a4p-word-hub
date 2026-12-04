@@ -121,6 +121,7 @@ describe("제안 → 고칠 내용", () => {
 		const built = buildClassifyOps(p, current(fm), defaultClassifyOptions(), resolve);
 		const keys = planNote(fm, built.ops, DEFAULT_PROPS, ctx).map((c) => c.key);
 		expect(keys).toEqual(["world"]);
+		expect(built.empty).toEqual(["D", "tags"]);
 	});
 
 	it("기호 없이 적은 제안도 PKM 폴더의 값으로 맞춘다", () => {

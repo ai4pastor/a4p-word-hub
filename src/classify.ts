@@ -85,6 +85,8 @@ export interface BuiltOps {
 	dropped: { axis: AxisId; value: string }[];
 	/** 값이 이미 있어 그대로 둔 칸 */
 	kept: ClassKey[];
+	/** 템플릿이 손댔지만 제안이 비어 있던 칸(고르지 못함) — 건드리지 않는다 */
+	empty: ClassKey[];
 }
 
 /**
@@ -102,8 +104,13 @@ export function buildClassifyOps(
 	const ops: EditOp[] = [];
 	const dropped: { axis: AxisId; value: string }[] = [];
 	const kept: ClassKey[] = [];
+	const empty: ClassKey[] = [];
 	for (const axis of AXES) {
 		if (!options.use[axis] || !proposal.touched.includes(axis)) continue;
+		if (proposal.values[axis].length === 0) {
+			empty.push(axis);
+			continue;
+		}
 		const values: string[] = [];
 		for (const name of proposal.values[axis]) {
 			const found = resolve(axis, nfc(name));
@@ -118,11 +125,12 @@ export function buildClassifyOps(
 		}
 		ops.push({ kind: "setAll", axis, values });
 	}
-	if (options.use.tags && proposal.touched.includes("tags") && proposal.tags.length > 0) {
-		if (current.tags.length > 0 && options.fillOnly) kept.push("tags");
+	if (options.use.tags && proposal.touched.includes("tags")) {
+		if (proposal.tags.length === 0) empty.push("tags");
+		else if (current.tags.length > 0 && options.fillOnly) kept.push("tags");
 		else ops.push({ kind: "tags", values: proposal.tags.slice() });
 	}
-	return { ops, dropped, kept };
+	return { ops, dropped, kept, empty };
 }
 
 // ── 템플릿 살펴보기 ────────────────────────────────────
