@@ -50,6 +50,23 @@ export interface Taxonomy {
 	groupEntries: Map<string, ValueEntry>;
 	/** 값 이름 → 축 (묶음 노트 포함) */
 	axisOf: Map<string, AxisId>;
+	/** 속성값 대시보드(정본 목록)에서 읽은 값 — 대시보드를 정하지 않았으면 null */
+	canon: Canon | null;
+}
+
+/** 속성값 대시보드에 적힌 값. 견줄 때는 canonKey로 다듬은 이름을 쓴다(dashboard.ts) */
+export interface Canon {
+	/** 축별 값 이름(다듬은 것) */
+	values: Record<AxisId, Set<string>>;
+	/** 축별 값의 기호를 뗀 이름(다듬은 것) — 글자로 적힌 값을 견줄 때 */
+	bares: Record<AxisId, Set<string>>;
+	/** 축별 값 이름(적힌 그대로, 적힌 순서) */
+	names: Record<AxisId, string[]>;
+	/** World 묶음 이름(다듬은 것) */
+	groups: Set<string>;
+	groupNames: string[];
+	/** 네 축의 값 수(묶음 제외) */
+	total: number;
 }
 
 export interface PropertyNames {

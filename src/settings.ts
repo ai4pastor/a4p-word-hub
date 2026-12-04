@@ -1,4 +1,5 @@
 import { App, PluginSettingTab, Setting, TFolder } from "obsidian";
+import { canonCovers, canonDrift, describeCanon } from "./dashboard";
 import { FileSuggest } from "./file-suggest";
 import { FolderSuggest } from "./folder-suggest";
 import type WordHubPlugin from "./main";
@@ -101,6 +102,97 @@ export class HubSettingTab extends PluginSettingTab {
 			);
 		el.appendChild(status);
 		verify(this.plugin.settings.pkmFolder);
+		this.dashboardSetting(el);
+	}
+
+	/** 속성값 대시보드 — 분류 체계의 정본 목록을 적어 둔 노트. 읽기만 한다 */
+	private dashboardSetting(el: HTMLElement): void {
+		const status = createDiv({ cls: "a4p-hub-status" });
+		const store = this.plugin.store;
+		const word = (a: AxisId) => (a === "D" ? this.plugin.settings.dName || AXIS_WORD.D : AXIS_WORD[a]);
+		const some = (list: string[]) => `${list.slice(0, 6).join(" · ")}${list.length > 6 ? ` … 외 ${list.length - 6}개` : ""}`;
+
+		// 노트를 읽는 동안 다른 경로를 또 확인하면 나중 것만 보인다
+		let round = 0;
+		const verify = async (path: string): Promise<void> => {
+			const mine = ++round;
+			const file = store.dashboardFile(path);
+			const canon = file ? await store.readCanon(path) : null;
+			if (mine !== round) return;
+			status.empty();
+			status.removeClass("is-ok", "is-bad");
+			if (!path.trim()) {
+				status.setText("대시보드 노트를 고르면 거기 적힌 값 목록을 기준으로 「대시보드에 없는 값」을 점검에서 가려 봅니다. 비워 두면 PKM 폴더의 값 노트만 기준으로 봅니다.");
+				return;
+			}
+			if (!file) {
+				status.addClass("is-bad");
+				status.setText(`✗ 「${path}」 노트가 볼트에 없습니다.`);
+				return;
+			}
+			if (!canon || canon.total === 0) {
+				status.addClass("is-bad");
+				status.setText("✗ 이 노트에서 값을 찾지 못했습니다. 값을 [[📩 101 조직신학]]처럼 링크로 적었는지 확인해 주세요.");
+				return;
+			}
+			status.addClass("is-ok");
+			status.setText(`✓ ${describeCanon(canon, word)}개를 읽었습니다`);
+			const line = (text: string) => status.createDiv({ text });
+			const skipped = AXES.filter((a) => !canonCovers(canon, a));
+			if (skipped.length > 0) line(`※ ${skipped.map(word).join(" · ")} 값은 이 노트에서 찾지 못했습니다 — 그 축은 견주지 않습니다.`);
+			// PKM 폴더의 값 노트와 견준다(창을 열지 않아도 알 수 있는 만큼)
+			const pkm = this.plugin.settings.pkmFolder;
+			if (pkm && this.folderExists(pkm)) {
+				const tax = store.previewTaxonomy(pkm);
+				tax.canon = canon;
+				const drift = canonDrift(tax);
+				const extra = AXES.flatMap((a) => drift.extra[a]);
+				const missing = AXES.flatMap((a) => drift.missing[a]);
+				if (extra.length > 0) line(`※ 값 노트는 있는데 대시보드에 없는 값 ${extra.length}개: ${some(extra)}`);
+				if (missing.length > 0) line(`※ 대시보드에는 있는데 값 노트가 없는 값 ${missing.length}개: ${some(missing)}`);
+				if (extra.length + missing.length === 0) line("※ PKM 폴더의 값 노트와 대시보드가 서로 맞습니다.");
+			}
+			line("※ 노트에 쓰인 값 가운데 대시보드에 없는 것은 허브의 점검 → 「대시보드에 없는 값」에서 모아 봅니다.");
+		};
+
+		new Setting(el)
+			.setName("속성값 대시보드 노트")
+			.setDesc(
+				"분류 체계의 정본 목록을 적어 둔 노트 — 값을 [[📩 101 조직신학]]처럼 링크로 적은 것. 정해 두면 이 목록에 없는 값(예: AI가 분류하다 지어낸 값)을 점검에서 가려 볼 수 있습니다. 이 노트는 읽기만 하고 고치지 않습니다. 비워 두면 쓰지 않습니다.",
+			)
+			.addText((text) => {
+				text.setPlaceholder("예: 900. 설정/WORD 속성값 대시보드.md").setValue(this.plugin.settings.dashboardNote);
+				const save = async (raw: string) => {
+					const path = nfc(raw.trim());
+					if (path === this.plugin.settings.dashboardNote) {
+						await verify(path);
+						return;
+					}
+					// 치는 도중의 글자(아직 없는 노트)는 저장하지 않는다
+					if (path && !store.dashboardFile(path)) {
+						await verify(path);
+						return;
+					}
+					this.plugin.settings.dashboardNote = path;
+					await this.plugin.saveSettings(true);
+					await verify(path);
+				};
+				text.onChange((v) => void save(v));
+				new FileSuggest(
+					this.app,
+					text.inputEl,
+					(file) => void save(file.path),
+					(file) => /대시보드|dashboard|속성값/i.test(file.basename),
+				);
+			})
+			.addButton((b) =>
+				b
+					.setButtonText("검증")
+					.setTooltip("대시보드 노트가 있는지, 값을 몇 개 읽었는지, PKM 폴더의 값 노트와 어긋난 곳이 있는지 확인")
+					.onClick(() => void verify(this.plugin.settings.dashboardNote)),
+			);
+		el.appendChild(status);
+		void verify(this.plugin.settings.dashboardNote);
 	}
 
 	// ── 빼고 볼 폴더 ───────────────────────────────────────

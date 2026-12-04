@@ -110,8 +110,8 @@ export default class WordHubPlugin extends Plugin {
 	 */
 	async onExternalSettingsChange(): Promise<void> {
 		const next = normalizeSettings(await this.loadData());
-		const config = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dName, s.rules, s.lockValues, s.classifyTemplate, s.savedViews]);
-		const index = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props]);
+		const config = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dName, s.rules, s.lockValues, s.classifyTemplate, s.dashboardNote, s.savedViews]);
+		const index = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dashboardNote]);
 		const before = this.settings;
 		if (config(before) === config(next)) return;
 		const reindex = index(before) !== index(next);

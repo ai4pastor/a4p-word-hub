@@ -18,6 +18,11 @@ export interface HubSettings {
 	rules: Record<AxisId, AxisRule>;
 	/** 값 자체를 바꾸는 일(만들기 · 이름 바꾸기 · 합치기) 잠금 — 값 목록의 정본이 따로 있는 볼트용 */
 	lockValues: boolean;
+	/**
+	 * 속성값 대시보드 노트의 경로 — 분류 체계의 정본 목록을 적어 둔 노트. 빈 값이면 쓰지 않는다.
+	 * 정해 두면 「대시보드에 없는 값」을 점검에서 가려 본다(AI가 지어낸 값 찾기).
+	 */
+	dashboardNote: string;
 	/** 분류 템플릿(Templater 템플릿 노트)의 경로. 빈 값이면 「템플릿으로 분류」를 쓰지 않는다 */
 	classifyTemplate: string;
 	sort: SortKey;
@@ -50,6 +55,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	dName: "Doctrine",
 	rules: cloneRules(DEFAULT_RULES),
 	lockValues: false,
+	dashboardNote: "",
 	classifyTemplate: "",
 	sort: "date",
 	lastFilter: null,
@@ -121,6 +127,7 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		dName: nonEmpty(o.dName, d.dName),
 		rules,
 		lockValues: o.lockValues === true,
+		dashboardNote: str(o.dashboardNote, d.dashboardNote).trim().normalize("NFC"),
 		classifyTemplate: str(o.classifyTemplate, d.classifyTemplate).trim().normalize("NFC"),
 		sort: o.sort === "name" || o.sort === "mtime" ? o.sort : "date",
 		lastFilter: o.lastFilter ? normalizeFilter(o.lastFilter) : null,
@@ -158,12 +165,14 @@ export function renameInSettings(s: HubSettings, oldPath: string, newPath: strin
 			changed = true;
 		}
 	}
-	// 분류 템플릿은 .md를 빼고 적었을 수도 있다
-	if (s.classifyTemplate) {
-		const full = s.classifyTemplate.toLowerCase().endsWith(".md") ? s.classifyTemplate : `${s.classifyTemplate}.md`;
+	// 노트 경로(분류 템플릿 · 속성값 대시보드)는 .md를 빼고 적었을 수도 있다
+	for (const key of ["classifyTemplate", "dashboardNote"] as const) {
+		const path = s[key];
+		if (!path) continue;
+		const full = path.toLowerCase().endsWith(".md") ? path : `${path}.md`;
 		const next = moved(full);
 		if (next !== full) {
-			s.classifyTemplate = next;
+			s[key] = next;
 			changed = true;
 		}
 	}

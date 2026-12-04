@@ -35,6 +35,7 @@ export function emptyTaxonomy(): Taxonomy {
 		groups: rec(() => [] as string[]),
 		groupEntries: new Map(),
 		axisOf: new Map(),
+		canon: null,
 	};
 }
 

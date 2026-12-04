@@ -79,6 +79,36 @@ describe("색인 다시 만들기", () => {
 	});
 });
 
+describe("색인 다시 만들기 — 되풀이", () => {
+	it("끝난 뒤에 다시 부르면 그때마다 새로 만든다(한 번만 되고 마는 일이 없다)", async () => {
+		const v = fakeVault(30, settingsWith({}));
+		const target = v.files[0];
+		await v.store.ensureReady();
+		for (let round = 1; round <= 4; round++) {
+			// 색인이 모르게 바뀐 것(다시 읽기를 눌러야 잡히는 것)을 흉내 낸다
+			v.cache.set(target.path, { doctrine: [L(`🔖판${round}`)] });
+			await v.store.rebuild();
+			expect(v.store.state).toBe("ready");
+			expect(v.store.index.get(target.path)?.values.D).toEqual([`🔖판${round}`]);
+		}
+	});
+
+	it("만드는 도중에 부른 것과 끝난 뒤에 부른 것이 섞여도 마지막 상태가 반영된다", async () => {
+		const v = fakeVault(5000, settingsWith({}));
+		const target = v.files[0];
+		const first = v.store.ensureReady();
+		const queued = v.store.rebuild();
+		await Promise.all([first, queued]);
+		v.cache.set(target.path, { doctrine: [L("🔖나중")] });
+		await v.store.rebuild();
+		expect(v.store.index.get(target.path)?.values.D).toEqual(["🔖나중"]);
+		v.cache.set(target.path, { doctrine: [L("🔖더나중")] });
+		v.store.invalidate();
+		await v.store.ensureReady();
+		expect(v.store.index.get(target.path)?.values.D).toEqual(["🔖더나중"]);
+	});
+});
+
 describe("PKM 폴더 보호", () => {
 	it("값 노트 · 빼고 볼 폴더의 노트는 범위 밖", () => {
 		const v = fakeVault(0, settingsWith({ pkmFolder: "900. 설정/910. PKM", excludeFolders: ["170. 성경"] }));

@@ -1,8 +1,9 @@
 import { App, CachedMetadata, EventRef, Events, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
+import { parseDashboard } from "./dashboard";
 import { HubSettings } from "./settings-data";
 import { buildTaxonomy, emptyTaxonomy, PkmFile, totalEntries } from "./taxonomy";
 import { isUnder, nfc } from "./text";
-import { Taxonomy } from "./types";
+import { Canon, Taxonomy } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, dominantAxis, WordIndex } from "./word-index";
 
@@ -36,6 +37,8 @@ export class HubStore extends Events {
 	private queued: Promise<void> | null = null;
 	private rebuildTimer: number | null = null;
 	private disposed = false;
+	/** 속성값 대시보드에서 읽은 정본 목록 — 정하지 않았거나 노트가 없으면 null */
+	private canon: Canon | null = null;
 
 	constructor(
 		private app: App,
@@ -98,16 +101,24 @@ export class HubStore extends Events {
 
 	/** 설정(PKM 폴더 · 빼고 볼 폴더 · 속성 이름)이 바뀌었거나 「다시 읽기」를 눌렀을 때 */
 	rebuild(onProgress?: (done: number, total: number) => void): Promise<void> {
-		// 이미 차례를 기다리는 것이 있으면 거기에 합친다. 따로 기다리면 먼저 깬 쪽이 시작한 새 만들기 위에
-		// 나중 쪽이 state를 idle로 덮어써, 그동안 바뀐 노트가 색인에서 빠진다.
-		if (this.queued) return this.queued;
-		const run = (async () => {
-			if (this.building) await this.building.catch(() => undefined);
-			this.queued = null;
-			if (this.disposed) return;
+		// 만드는 중이 아니면 바로 새로 만든다
+		if (!this.building) {
 			this.state = "idle";
-			await this.ensureReady(onProgress);
-		})();
+			return this.ensureReady(onProgress);
+		}
+		// 만드는 중이면 끝난 뒤 한 번 더 — 이미 차례를 기다리는 것이 있으면 거기에 합친다. 따로 기다리면 먼저 깬 쪽이
+		// 시작한 새 만들기 위에 나중 쪽이 state를 idle로 덮어써, 그동안 바뀐 노트가 색인에서 빠진다.
+		if (this.queued) return this.queued;
+		const run: Promise<void> = this.building
+			.catch(() => undefined)
+			.then(() => {
+				if (this.queued === run) this.queued = null;
+				if (this.disposed) return;
+				// 그새 누가 새로 만들기 시작했으면(우리 요청보다 뒤에 시작한 것) 그것을 함께 기다린다
+				if (this.building) return this.building;
+				this.state = "idle";
+				return this.ensureReady(onProgress);
+			});
 		this.queued = run;
 		return run;
 	}
@@ -134,6 +145,8 @@ export class HubStore extends Events {
 		if (!this.cacheResolved) this.rebuildOnResolved = true;
 
 		const s = this.settings();
+		this.canon = await this.readCanon();
+		if (gen !== this.generation) return;
 		const files = this.app.vault.getMarkdownFiles();
 		const index = new WordIndex();
 		for (let i = 0; i < files.length; i++) {
@@ -176,7 +189,42 @@ export class HubStore extends Events {
 			if (isUnder(nfc(f.path), folder)) files.push({ path: f.path, basename: f.basename });
 		}
 		const usage = this.index.usage();
-		return buildTaxonomy(files, folder, { usage: (v) => dominantAxis(usage.get(v)) });
+		const tax = buildTaxonomy(files, folder, { usage: (v) => dominantAxis(usage.get(v)) });
+		tax.canon = this.canon;
+		return tax;
+	}
+
+	/** 설정에 적힌 속성값 대시보드 노트(.md를 빼고 적어도 찾는다) */
+	dashboardFile(path = this.settings().dashboardNote): TFile | null {
+		const p = nfc((path ?? "").trim());
+		if (!p) return null;
+		for (const candidate of [p, `${p}.md`]) {
+			const f = this.app.vault.getAbstractFileByPath(candidate);
+			if (f instanceof TFile && f.extension === "md") return f;
+		}
+		return null;
+	}
+
+	/** 대시보드 노트를 읽어 정본 목록으로 — 노트를 정하지 않았거나 없으면 null */
+	async readCanon(path = this.settings().dashboardNote): Promise<Canon | null> {
+		const file = this.dashboardFile(path);
+		if (!file) return null;
+		try {
+			return parseDashboard(await this.app.vault.cachedRead(file));
+		} catch (e) {
+			console.error("A4P WORD 허브: 속성값 대시보드를 읽지 못했습니다", e);
+			return null;
+		}
+	}
+
+	/** 대시보드 노트가 바뀌었을 때 — 목록만 다시 읽는다 */
+	private async refreshCanon(): Promise<void> {
+		const gen = this.generation;
+		const canon = await this.readCanon();
+		if (gen !== this.generation || this.state !== "ready") return;
+		this.canon = canon;
+		this.taxonomy.canon = canon;
+		this.emitSoon();
 	}
 
 	/** 설정 화면의 「검증」 — 색인 없이 폴더만 읽어 값 수를 센다(쓰인 속성으로 정하는 ③은 뺌) */
@@ -224,6 +272,7 @@ export class HubStore extends Events {
 		}
 		if (this.state !== "ready") return;
 		const path = nfc(file.path);
+		if (this.dashboardFile()?.path === file.path) void this.refreshCanon();
 		if (!this.inScope(path)) return;
 		this.index.set(this.record(file, cache));
 		this.emitSoon();

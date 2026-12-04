@@ -2,6 +2,7 @@ import { AXES, AxisId, AxisRule, DEFAULT_RULES, Taxonomy } from "./types";
 import { NoteRecord } from "./word-index";
 import { resolveValue } from "./taxonomy";
 import { compareKo, isUnder, nfc } from "./text";
+import { canonCovers, canonDrift, offCanon, offCanonPlain } from "./dashboard";
 
 /**
  * 조합 필터 — 옵시디언에 기대지 않는다(노드에서 시험).
@@ -26,8 +27,9 @@ export interface AxisFilter {
 	mode: MatchMode;
 }
 
-export type IssueKind = "plain" | "unknown" | "over" | "emptyKey" | "noWord";
-export const ISSUE_KINDS: IssueKind[] = ["plain", "unknown", "over", "emptyKey", "noWord"];
+/** offList = 속성값 대시보드(정본 목록)에 없는 값을 가진 노트 — 대시보드를 정해 두었을 때만 */
+export type IssueKind = "plain" | "unknown" | "offList" | "over" | "emptyKey" | "noWord";
+export const ISSUE_KINDS: IssueKind[] = ["plain", "unknown", "offList", "over", "emptyKey", "noWord"];
 
 export interface FilterState {
 	axes: Record<AxisId, AxisFilter>;
@@ -171,17 +173,24 @@ export function issuesOf(rec: NoteRecord, tax: Taxonomy, rules: Record<AxisId, A
 	}
 	let plain = false;
 	let unknown = false;
+	let offList = false;
 	let over = false;
 	let emptyKey = false;
+	const canon = tax.canon;
 	for (const axis of AXES) {
 		const n = rec.values[axis].length + rec.plain[axis].length;
 		if (rec.plain[axis].length > 0) plain = true;
 		if (n > rules[axis].max) over = true;
 		if (n === 0 && rec.hasKey[axis] && rules[axis].min > 0) emptyKey = true;
 		for (const v of rec.values[axis]) if (!isKnown(tax, axis, v)) unknown = true;
+		if (!offList && canonCovers(canon, axis)) {
+			for (const v of rec.values[axis]) if (offCanon(canon, axis, v)) offList = true;
+			for (const t of rec.plain[axis]) if (offCanonPlain(canon, axis, t)) offList = true;
+		}
 	}
 	if (plain) out.push("plain");
 	if (unknown) out.push("unknown");
+	if (offList) out.push("offList");
 	if (over) out.push("over");
 	if (emptyKey) out.push("emptyKey");
 	return out;
@@ -200,11 +209,25 @@ export interface HealthSummary {
 	/** 한 번도 안 쓰인 값 */
 	unused: Record<AxisId, string[]>;
 	total: number;
+	/** 속성값 대시보드를 정해 두었는가 — 아래 넷은 그때만 뜻이 있다 */
+	hasCanon: boolean;
+	/** 축별: 대시보드에 없는 값을 가진 노트 수 */
+	offList: Record<AxisId, number>;
+	/** 대시보드에 없는데 쓰인 값(축별, 많이 쓰인 순). plain = 링크가 아니라 글자로 적힌 것 */
+	offValues: Record<AxisId, { value: string; count: number; plain: boolean }[]>;
+	/** 대시보드에는 있는데 값 노트가 없는 값 */
+	canonMissing: Record<AxisId, string[]>;
+	/** 값 노트는 있는데 대시보드에 없는 값 */
+	canonExtra: Record<AxisId, string[]>;
 }
 
 export function healthSummary(records: NoteRecord[], tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): HealthSummary {
 	const zero = (): Record<AxisId, number> => ({ W: 0, O: 0, R: 0, D: 0 });
-	const notes: Record<IssueKind, number> = { plain: 0, unknown: 0, over: 0, emptyKey: 0, noWord: 0 };
+	const notes: Record<IssueKind, number> = { plain: 0, unknown: 0, offList: 0, over: 0, emptyKey: 0, noWord: 0 };
+	const canon = tax.canon;
+	const offList = zero();
+	const offLinked: Record<AxisId, Map<string, number>> = { W: new Map(), O: new Map(), R: new Map(), D: new Map() };
+	const offPlain: Record<AxisId, Map<string, number>> = { W: new Map(), O: new Map(), R: new Map(), D: new Map() };
 	const plain = zero();
 	const unknown = zero();
 	const over = zero();
@@ -232,6 +255,20 @@ export function healthSummary(records: NoteRecord[], tax: Taxonomy, rules: Recor
 				}
 			}
 			if (hasUnknown) unknown[axis]++;
+			if (canonCovers(canon, axis)) {
+				let off = false;
+				for (const v of rec.values[axis]) {
+					if (!offCanon(canon, axis, v)) continue;
+					off = true;
+					offLinked[axis].set(v, (offLinked[axis].get(v) ?? 0) + 1);
+				}
+				for (const t of rec.plain[axis]) {
+					if (!offCanonPlain(canon, axis, t)) continue;
+					off = true;
+					offPlain[axis].set(t, (offPlain[axis].get(t) ?? 0) + 1);
+				}
+				if (off) offList[axis]++;
+			}
 		}
 	}
 
@@ -241,7 +278,29 @@ export function healthSummary(records: NoteRecord[], tax: Taxonomy, rules: Recor
 		unknownValues[axis] = Array.from(unknownMap[axis].entries()).sort((a, b) => b[1] - a[1] || compareKo(a[0], b[0]));
 		unused[axis] = tax.entries[axis].filter((e) => !used[axis].has(e.value)).map((e) => e.value);
 	}
-	return { notes, plain, unknown, over, emptyKey, unknownValues, unused, total: records.length };
+	const offValues = {} as HealthSummary["offValues"];
+	for (const axis of AXES) {
+		offValues[axis] = [
+			...Array.from(offLinked[axis].entries()).map(([value, count]) => ({ value, count, plain: false })),
+			...Array.from(offPlain[axis].entries()).map(([value, count]) => ({ value, count, plain: true })),
+		].sort((a, b) => b.count - a.count || compareKo(a.value, b.value));
+	}
+	const drift = canonDrift(tax);
+	return {
+		notes,
+		plain,
+		unknown,
+		over,
+		emptyKey,
+		unknownValues,
+		unused,
+		total: records.length,
+		hasCanon: !!canon && canon.total > 0,
+		offList,
+		offValues,
+		canonMissing: drift.missing,
+		canonExtra: drift.extra,
+	};
 }
 
 // ── 조건 맞추기 ───────────────────────────────────────────

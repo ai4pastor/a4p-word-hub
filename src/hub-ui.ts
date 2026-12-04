@@ -2,6 +2,7 @@ import { Component, Menu, Platform, setIcon, TFile } from "obsidian";
 import { EditOp } from "./edit";
 import { renderBoard, renderCross, renderMap, VIEW_LABEL, ViewContext, ViewKind } from "./hub-views";
 import type WordHubPlugin from "./main";
+import { offCanon } from "./dashboard";
 import { NameModal } from "./name-modal";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
@@ -81,6 +82,7 @@ export interface HubLast {
 const ISSUE_LABEL: Record<IssueKind, string> = {
 	plain: "링크가 아닌 글",
 	unknown: "PKM 폴더에 없는 값",
+	offList: "대시보드에 없는 값",
 	over: "개수 넘침",
 	emptyKey: "칸만 있고 비어 있음",
 	noWord: "값 없는 노트",
@@ -616,10 +618,18 @@ export class HubUI extends Component {
 		const el = parent.createDiv({ cls: `a4p-hub-fv ${extra}`.trim() });
 		el.toggleClass("is-on", filter.include.includes(value));
 		el.toggleClass("is-off", filter.exclude.includes(value));
+		// 값 노트는 있지만 속성값 대시보드(정본 목록)에는 없는 값 — 누가 지어낸 값일 수 있다
+		const off = value !== EMPTY && extra !== "is-unknown" && offCanon(this.store.taxonomy.canon, axis, value);
+		el.toggleClass("is-offlist", off);
 		el.createSpan({ cls: "a4p-hub-fv-label", text: displayValue(label) });
 		if (value !== EMPTY) this.moreBtn(el, axis, value);
 		el.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
-		el.title = extra === "is-unknown" ? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기 · 우클릭하면 할 일" : `누르면 고르기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
+		el.title =
+			extra === "is-unknown"
+				? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기 · 우클릭하면 할 일"
+				: off
+					? "속성값 대시보드에 없는 값입니다(값 노트는 있음) · 누르면 고르기 · 우클릭하면 할 일"
+					: `누르면 고르기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
 		this.bindValue(el, axis, value);
 	}
 
@@ -1007,11 +1017,11 @@ export class HubUI extends Component {
 				const on = filter.axes[axis].include.includes(v);
 				const chip = this.chip(
 					chips,
-					`is-${axis}${known ? "" : " is-unknown"}`,
+					`is-${axis}${known ? (offCanon(this.store.taxonomy.canon, axis, v) ? " is-offlist" : "") : " is-unknown"}`,
 					v,
 					editable ? () => edit([{ kind: "remove", axis, value: v }], `${v} 빼기`) : null,
 					known || !editable ? () => this.mutate((f) => toggleInclude(f, axis, v)) : (e) => this.fixMenu(e, path, axis, v, false),
-					known ? (on ? "조건에서 빼기" : "이 값으로 좁히기") : editable ? "PKM 폴더에 값 노트가 없는 값 — 누르면 고칠 방법" : "PKM 폴더에 값 노트가 없는 값",
+					known ? (offCanon(this.store.taxonomy.canon, axis, v) ? "속성값 대시보드에 없는 값 — 누르면 이 값으로 좁히기" : on ? "조건에서 빼기" : "이 값으로 좁히기") : editable ? "PKM 폴더에 값 노트가 없는 값 — 누르면 고칠 방법" : "PKM 폴더에 값 노트가 없는 값",
 				);
 				chip.toggleClass("is-on", on);
 				const x = chip.querySelector<HTMLElement>(".a4p-hub-chip-x");
@@ -1537,6 +1547,8 @@ export class HubUI extends Component {
 			run: () => this.plugin.actions.linkify(this.store.index.list().filter((r) => AXES.some((a) => r.plain[a].length > 0))),
 		});
 		card("unknown", axisLine(h.unknown));
+		// 속성값 대시보드를 정해 두었을 때만 — 대시보드(원래 분류 체계)에 없는 값을 가진 노트
+		if (h.hasCanon) card("offList", axisLine(h.offList) || "대시보드와 모두 맞습니다");
 		card("over", axisLine(h.over));
 		card("emptyKey", axisLine(h.emptyKey));
 		card(
@@ -1559,6 +1571,7 @@ export class HubUI extends Component {
 		);
 
 		this.renderUnknown(el, h);
+		this.renderOffList(el, h);
 		const unused = AXES.reduce((n, a) => n + h.unused[a].length, 0);
 		if (unused > 0) {
 			const line = el.createDiv({ cls: "a4p-hub-health-line" });
@@ -1603,6 +1616,67 @@ export class HubUI extends Component {
 				this.renderHealth();
 			});
 		}
+	}
+
+	/**
+	 * 속성값 대시보드에 없는 값 — 원래 분류 체계에 없는데 노트에 쓰인 값(값마다 한 번에 바꾼다),
+	 * 그리고 대시보드와 PKM 폴더의 값 노트가 서로 어긋난 곳.
+	 */
+	private renderOffList(el: HTMLElement, h: HealthSummary): void {
+		if (!h.hasCanon) return;
+		const rows: { axis: AxisId; value: string; n: number; plain: boolean }[] = [];
+		for (const axis of AXES) for (const v of h.offValues[axis]) rows.push({ axis, value: v.value, n: v.count, plain: v.plain });
+		if (rows.length > 0) {
+			rows.sort((a, b) => b.n - a.n);
+			const box = el.createDiv({ cls: "a4p-hub-unknown a4p-hub-offlist" });
+			box.createDiv({ cls: "a4p-hub-health-line", text: `속성값 대시보드에 없는 값 ${rows.length}종 — 눌러서 대시보드의 값으로 한 번에 바꾸기` });
+			const chips = box.createDiv({ cls: "a4p-hub-chips" });
+			const expanded = this.session.expanded.has("offlist");
+			for (const r of expanded ? rows : rows.slice(0, 12)) {
+				const chip = this.chip(
+					chips,
+					`is-${r.axis} is-offlist${r.plain ? " is-plain" : ""}`,
+					r.value,
+					null,
+					() => {
+						const paths = this.store.index
+							.list()
+							.filter((rec) => (r.plain ? rec.plain[r.axis] : rec.values[r.axis]).includes(r.value))
+							.map((rec) => rec.path);
+						this.plugin.actions.pickTarget(r.axis, r.value, paths);
+					},
+					`${this.axisName(r.axis)} · 노트 ${r.n}개${r.plain ? " · 글자로 적힘" : ""} — 누르면 바꿀 값을 고릅니다`,
+				);
+				chip.createSpan({ cls: "a4p-hub-chip-n", text: String(r.n) });
+			}
+			if (rows.length > 12) {
+				const more = chips.createSpan({ cls: "a4p-hub-clear", text: expanded ? "접기" : `+${rows.length - 12}` });
+				more.addEventListener("click", () => {
+					if (expanded) this.session.expanded.delete("offlist");
+					else this.session.expanded.add("offlist");
+					this.renderHealth();
+				});
+			}
+		}
+		// 대시보드 ↔ 값 노트
+		const drift = (title: string, lists: Record<AxisId, string[]>, hint: string, open: boolean) => {
+			const total = AXES.reduce((n, a) => n + lists[a].length, 0);
+			if (total === 0) return;
+			const line = el.createDiv({ cls: "a4p-hub-health-line" });
+			line.createSpan({ text: `${title} ${total}개 — ` });
+			const show = line.createSpan({ cls: "a4p-hub-clear", text: "보기" });
+			show.addEventListener("click", () => {
+				const items: PickItem[] = AXES.flatMap((a) => lists[a].map((v) => ({ value: v, label: v, hint: this.axisName(a) })));
+				new ListPicker(this.app, `${title} — ${hint}`, items, (it) => {
+					if (!open) return;
+					const entry = findEntry(this.store.taxonomy, it.value);
+					const note = entry?.path ? this.app.vault.getAbstractFileByPath(entry.path) : null;
+					if (note instanceof TFile) this.preview.open(note);
+				}).open();
+			});
+		};
+		drift("값 노트는 있는데 대시보드에 없는 값", h.canonExtra, "고르면 값 노트를 엽니다", true);
+		drift("대시보드에는 있는데 값 노트가 없는 값", h.canonMissing, "PKM 폴더에 값 노트를 만들어야 고르기 목록에 나옵니다", false);
 	}
 
 	// ── 동작 ──────────────────────────────────────────────

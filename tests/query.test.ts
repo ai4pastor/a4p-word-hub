@@ -226,7 +226,7 @@ describe("점검", () => {
 
 	it("볼트 요약", () => {
 		const h = healthSummary(bad, tax);
-		expect(h.notes).toEqual({ plain: 1, unknown: 1, over: 1, emptyKey: 2, noWord: 1 });
+		expect(h.notes).toEqual({ plain: 1, unknown: 1, offList: 0, over: 1, emptyKey: 2, noWord: 1 });
 		expect(h.plain.W).toBe(1);
 		expect(h.over).toEqual({ W: 1, O: 0, R: 1, D: 0 });
 		expect(h.emptyKey).toEqual({ W: 1, O: 1, R: 1, D: 0 });
