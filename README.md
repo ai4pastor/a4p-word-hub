@@ -8,7 +8,20 @@ PKM 폴더의 WORD 값(World · Outcome · Route · D)을 중심으로 볼트의
 - 분류 템플릿(Templater)을 골라 두면 허브에서 노트를 골라 **템플릿으로 분류**할 수 있습니다 — 값 없는 노트도, 이미 분류한 노트도.
 - 허브가 볼트 밖으로 보내는 것은 없습니다. (분류 템플릿이 AI 서비스를 부른다면 그것은 템플릿이 하는 일이고, 실행 전에 어디로 나가는지 보여 줍니다.)
 
-> 지금 판(v0.4)은 **찾기 · 네 가지 보기 · 노트 값 고치기 · 점검 · 값 관리 · 템플릿으로 분류**까지입니다. 폰 화면 확인과 공개 준비가 남았습니다.
+> 지금 판(v0.4)은 **찾기 · 네 가지 보기 · 노트 값 고치기 · 점검 · 값 관리 · 템플릿으로 분류**까지입니다. 데스크톱에서 만들고 확인했습니다 — 폰 · 태블릿은 켜지고 기본 조작이 되도록만 맞췄고, 실제 기기 확인은 아직입니다.
+
+## 설치
+
+옵시디언 커뮤니티 플러그인 목록에는 아직 없습니다. **BRAT**으로 설치하면 새 판이 나올 때 자동으로 받습니다(옵시디언 1.5.0 이상).
+
+1. 설정 → 커뮤니티 플러그인 → 탐색에서 **BRAT**(Obsidian42 - BRAT)을 설치하고 켭니다.
+2. 명령 팔레트에서 「BRAT: Add a beta plugin for testing」을 실행하고 `ai4pastor/a4p-word-hub`를 넣은 뒤 「Add plugin」을 누릅니다.
+3. 설정 → 커뮤니티 플러그인에서 **A4P WORD 허브**를 켭니다.
+
+- 새 판은 옵시디언을 켤 때 BRAT이 확인해 받습니다(BRAT 설정의 「Auto-update plugins at startup」). 바로 받으려면 명령 「BRAT: Check for updates to all beta plugins and UPDATE」.
+- BRAT 없이 손으로 넣으려면 [릴리스](https://github.com/ai4pastor/a4p-word-hub/releases)의 `main.js` · `manifest.json` · `styles.css`를 `<볼트>/.obsidian/plugins/a4p-word-hub/`에 넣습니다. 이 경우 새 판도 손으로 바꿔 넣어야 합니다.
+- 「템플릿으로 분류」를 쓰려면 Templater 플러그인이 필요합니다. 나머지 기능은 다른 플러그인 없이 됩니다.
+- 설정과 되돌리기 기록은 플러그인 폴더의 `data.json` · `history.json`에 있고, 새 판을 받아도 그대로 남습니다.
 
 ## 처음 설정
 
