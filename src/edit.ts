@@ -23,11 +23,33 @@ export type EditOp =
 	/** 그 축을 이 값들로(분류 제안). 빈 목록이면 아무것도 하지 않는다 — 값을 비우는 데는 쓰지 않는다 */
 	| { kind: "setAll"; axis: AxisId; values: string[] }
 	/** 태그를 이 목록으로(분류 제안). 빈 목록이면 아무것도 하지 않는다 */
-	| { kind: "tags"; values: string[] };
+	| { kind: "tags"; values: string[] }
+	/** 태그 하나 더하기 — 이미 있으면 그대로 */
+	| { kind: "tagAdd"; value: string }
+	/** 태그 하나 빼기 */
+	| { kind: "tagRemove"; value: string };
+
+type TagOp = Extract<EditOp, { kind: "tags" | "tagAdd" | "tagRemove" }>;
+
+function isTagOp(op: EditOp): op is TagOp {
+	return op.kind === "tags" || op.kind === "tagAdd" || op.kind === "tagRemove";
+}
 
 /** 그 고치기가 건드리는 속성 이름 */
 export function opKey(op: EditOp, props: PropertyNames): string {
-	return op.kind === "tags" ? props.tags : props[op.axis];
+	return isTagOp(op) ? props.tags : props[op.axis];
+}
+
+/**
+ * 사람이 친 글자를 태그 이름으로 — 앞의 #과 공백을 떼고, 태그에 쓸 수 없는 글자를 뺀다.
+ * 옵시디언 태그는 글자 · 숫자 · _ · - · / 만 쓰고, 숫자만으로는 만들 수 없다. 쓸 수 없으면 "".
+ */
+export function tagName(text: string): string {
+	const t = nfc(text)
+		.replace(/^[#\s]+/, "")
+		.replace(/[^\p{L}\p{N}_\-/]+/gu, "")
+		.replace(/^\/+|\/+$/g, "");
+	return /^\d+$/.test(t) ? "" : t;
 }
 
 /** 태그 글자 다듬기 — 앞의 #을 떼고 빈 것 · 겹친 것을 뺀다 */
@@ -38,6 +60,28 @@ export function cleanTags(tags: string[]): string[] {
 		if (t && !out.includes(t)) out.push(t);
 	}
 	return out;
+}
+
+function applyTagOp(fm: Frontmatter, key: string, op: TagOp): boolean {
+	if (!key) return false;
+	if (op.kind === "tags") return applyTags(fm, key, op.values);
+	const value = cleanTags([op.value])[0];
+	if (!value) return false;
+	const prev = fm[key];
+	const raw = readRawValues(fm, key);
+	const nameOf = (r: string) => cleanTags([r])[0] ?? "";
+	if (op.kind === "tagAdd") {
+		if (raw.some((r) => nameOf(r) === value)) return false;
+		fm[key] = [...raw, value];
+		return true;
+	}
+	const next = raw.filter((r) => nameOf(r) !== value);
+	if (next.length === raw.length) return false;
+	// 마지막 태그를 빼도 속성 줄은 남긴다(「tags:」) · 글 한 줄로 적혀 있었으면 하나 남을 때 글 한 줄로
+	if (next.length === 0) fm[key] = null;
+	else if (next.length === 1 && typeof prev === "string") fm[key] = next[0];
+	else fm[key] = next;
+	return true;
 }
 
 function applyTags(fm: Frontmatter, key: string, values: string[]): boolean {
@@ -98,7 +142,7 @@ function writeAxis(fm: Frontmatter, key: string, next: string[], single: boolean
 
 /** 값 하나를 고친다. 바뀌었으면 true */
 export function applyOp(fm: Frontmatter, op: EditOp, props: PropertyNames, ctx: EditContext): boolean {
-	if (op.kind === "tags") return applyTags(fm, props.tags, op.values);
+	if (isTagOp(op)) return applyTagOp(fm, props.tags, op);
 	const key = props[op.axis];
 	if (!key) return false;
 	const single = ctx.single[op.axis];

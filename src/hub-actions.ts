@@ -1,12 +1,13 @@
-import { TFile, TFolder } from "obsidian";
+import { Notice, TFile, TFolder } from "obsidian";
 import { BulkModal } from "./bulk-modal";
 import { ClassifyModal } from "./classify-modal";
 import { EditOp } from "./edit";
 import type WordHubPlugin from "./main";
 import { badNameChar, NameModal } from "./name-modal";
-import { ListPicker, PickItem } from "./picker";
+import { ListPicker, PickItem, TagPicker } from "./picker";
 import { nearest } from "./similar";
 import { findEntry, folderAxis, markerAxis } from "./taxonomy";
+import { TrashItem, TrashModal } from "./trash-modal";
 import { isUnder, nfc, parentOf, stripVariation } from "./text";
 import { AXES, AXIS_WORD, AxisId, DEFAULT_MARKERS, ValueEntry } from "./types";
 import { NoteRecord } from "./word-index";
@@ -164,6 +165,80 @@ export class HubActions {
 		this.confirm(records.map((r) => r.path), ops, "글자로 적힌 값을 링크로");
 	}
 
+	// ── 노트를 휴지통으로 ──────────────────────────────────
+
+	/**
+	 * 고른 노트를 휴지통으로 — 무엇이 옮겨지는지 먼저 보여 주고, 확인하면 옮긴다.
+	 * 영구 삭제는 하지 않는다: 옵시디언 설정(파일 및 링크 → 삭제된 파일)이 「볼트의 .trash 폴더」면 거기로,
+	 * 그 밖에는(「영구 삭제」로 되어 있어도) 시스템 휴지통으로. 시스템 휴지통을 못 쓰는 기기에서는 옵시디언이 .trash로 옮긴다.
+	 * PKM 폴더의 값 노트 · 빼고 보는 폴더의 노트는 옮기지 않는다.
+	 */
+	trashNotes(paths: string[], onDone?: (gone: string[]) => void): void {
+		if (this.plugin.classifying || this.plugin.runner.isRunning || this.plugin.writer.isBusy || this.trashing) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+			return;
+		}
+		const files: TFile[] = [];
+		for (const path of paths) {
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (file instanceof TFile && file.extension === "md" && this.plugin.store.inScope(nfc(file.path))) files.push(file);
+		}
+		if (files.length === 0) {
+			this.plugin.notice("옮길 노트가 없습니다 — PKM 폴더의 값 노트와 빼고 보는 폴더의 노트는 옮기지 않습니다.");
+			return;
+		}
+		// 함께 옮기는 노트끼리의 링크는 빼고, 남는 노트에서 오는 링크만 센다
+		const picked = new Set(files.map((f) => f.path));
+		const linkedFrom = new Map<string, number>();
+		const resolved = this.app.metadataCache.resolvedLinks;
+		for (const source in resolved) {
+			if (picked.has(source)) continue;
+			for (const dest in resolved[source]) {
+				if (picked.has(dest)) linkedFrom.set(dest, (linkedFrom.get(dest) ?? 0) + 1);
+			}
+		}
+		const items: TrashItem[] = files.map((file) => ({ file, linkedFrom: linkedFrom.get(file.path) ?? 0 }));
+		const config = (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption");
+		const system = config !== "local";
+		const where = system ? "시스템 휴지통 (쓸 수 없는 기기에서는 볼트의 .trash 폴더)" : "볼트의 .trash 폴더";
+		new TrashModal(this.app, items, where, async () => {
+			const gone = await this.moveToTrash(files, system);
+			onDone?.(gone);
+		}).open();
+	}
+
+	private trashing = false;
+
+	private async moveToTrash(files: TFile[], system: boolean): Promise<string[]> {
+		if (this.trashing) return [];
+		this.trashing = true;
+		const gone: string[] = [];
+		let failed = 0;
+		const total = files.length;
+		const progress = total >= 25 ? new Notice(`휴지통으로 옮기는 중… 0 / ${total}`, 0) : null;
+		try {
+			for (let i = 0; i < total; i++) {
+				const file = files[i];
+				try {
+					// vault.trash는 영구 삭제하지 않는다(시스템 휴지통 → 안 되면 .trash)
+					await this.app.vault.trash(file, system);
+					gone.push(file.path);
+				} catch (e) {
+					console.error("A4P WORD 허브: 휴지통으로 옮기지 못했습니다", file.path, e);
+					failed++;
+				}
+				if (progress && (i % 10 === 9 || i === total - 1)) progress.setMessage(`휴지통으로 옮기는 중… ${i + 1} / ${total}`);
+			}
+		} finally {
+			progress?.hide();
+			this.trashing = false;
+		}
+		const parts = [`노트 ${gone.length.toLocaleString()}개를 휴지통으로 옮겼습니다`];
+		if (failed > 0) parts.push(`${failed}개는 옮기지 못했습니다`);
+		this.plugin.notice(`${parts.join(" · ")} — 되살리려면 휴지통에서 꺼내세요`);
+		return gone;
+	}
+
 	// ── 템플릿으로 분류 ────────────────────────────────────
 
 	/** 분류 템플릿을 골라 두었는가 — 단추를 보일지 정한다 */
@@ -215,6 +290,20 @@ export class HubActions {
 			const op: EditOp = single ? { kind: "set", axis, value } : { kind: "add", axis, value };
 			if (await this.now(path, [op], single ? `단계 → ${value}` : `${value} 더하기`)) onDone();
 		}, `PKM 폴더에 ${this.axisName(axis)} 값이 없습니다`).open();
+	}
+
+	/** 미리보기 태그 줄의 「+」 — 볼트에서 쓰는 태그 가운데 고르거나 새 태그를 적어 더한다 */
+	pickTag(path: string, have: string[]): void {
+		const counts = new Map<string, number>();
+		for (const rec of this.plugin.store.index.list()) {
+			for (const t of rec.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+		}
+		const items: PickItem[] = Array.from(counts.entries())
+			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+			.map(([tag, n]) => ({ value: tag, label: `#${tag}`, hint: `노트 ${n.toLocaleString()}개` }));
+		new TagPicker(this.app, "더할 태그 — 고르거나 새 이름을 적고 Enter", items, new Set(have), (tag) => {
+			void this.now(path, [{ kind: "tagAdd", value: tag }], `#${tag} 더하기`);
+		}).open();
 	}
 
 	/** 목록 밖 값 · 글자 값에 대해 가까운 값(최대 3개) */

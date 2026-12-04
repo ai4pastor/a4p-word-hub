@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOp, describeProp, EditContext, EditOp, planNote, rawKey, resolvePlain, revertChange, singleAxes } from "../src/edit";
+import { applyOp, describeProp, EditContext, EditOp, planNote, rawKey, resolvePlain, revertChange, singleAxes, tagName } from "../src/edit";
 import { DEFAULT_PROPS, DEFAULT_RULES } from "../src/types";
 import { Frontmatter } from "../src/values";
 import { L, sampleTaxonomy } from "./helpers";
@@ -170,5 +170,46 @@ describe("미리보기 계획과 되돌리기", () => {
 		expect(describeProp(["🏷️ 설교", L("🏷️ 연구")])).toBe("「🏷️ 설교」(글자) · 🏷️ 연구");
 		expect(describeProp(null)).toBe("(비어 있음)");
 		expect(describeProp(undefined)).toBe("(비어 있음)");
+	});
+});
+
+describe("태그 하나 더하기 · 빼기", () => {
+	it("더하기: 목록 끝에 · 이미 있으면(# 붙은 것도) 그대로 · 없던 속성은 만든다", () => {
+		const fm: Frontmatter = { tags: ["#기도", "설교"] };
+		expect(run(fm, { kind: "tagAdd", value: "#청년사역" }, { kind: "tagAdd", value: "기도" })).toEqual([true, false]);
+		expect(fm.tags).toEqual(["#기도", "설교", "청년사역"]);
+		const none: Frontmatter = { world: L(W201) };
+		expect(run(none, { kind: "tagAdd", value: "새태그" })).toEqual([true]);
+		expect(none.tags).toEqual(["새태그"]);
+	});
+
+	it("글 한 줄로 적힌 태그에 더하면 목록으로 · 다시 빼면 글 한 줄로", () => {
+		const fm: Frontmatter = { tags: "기도" };
+		run(fm, { kind: "tagAdd", value: "설교" });
+		expect(fm.tags).toEqual(["기도", "설교"]);
+		const one: Frontmatter = { tags: "기도" };
+		expect(run(one, { kind: "tagRemove", value: "없는태그" })).toEqual([false]);
+		expect(one.tags).toBe("기도");
+	});
+
+	it("빼기: 마지막 태그를 빼도 속성 줄은 남긴다 · 되돌릴 수 있다", () => {
+		const fm: Frontmatter = { tags: ["기도", "설교"] };
+		const ops: EditOp[] = [{ kind: "tagRemove", value: "기도" }];
+		const changes = planNote(fm, ops, DEFAULT_PROPS, ctx);
+		expect(changes).toEqual([{ key: "tags", before: ["기도", "설교"], after: ["설교"] }]);
+		run(fm, ...ops, { kind: "tagRemove", value: "설교" });
+		expect(fm.tags).toBeNull();
+		expect("tags" in fm).toBe(true);
+		const again: Frontmatter = { tags: ["설교"] };
+		expect(revertChange(again, changes[0])).toBe(true);
+		expect(again.tags).toEqual(["기도", "설교"]);
+	});
+
+	it("태그 이름: #과 공백 · 쓸 수 없는 글자를 뗀다 · 숫자만은 안 된다", () => {
+		expect(tagName(" #청년 사역 ")).toBe("청년사역");
+		expect(tagName("AI_목회/도구!?")).toBe("AI_목회/도구");
+		expect(tagName("/묵상/")).toBe("묵상");
+		expect(tagName("2026")).toBe("");
+		expect(tagName("#")).toBe("");
 	});
 });

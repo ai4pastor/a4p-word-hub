@@ -1025,12 +1025,27 @@ export class HubUI extends Component {
 			add.title = single ? "단계 고르기" : `${this.axisName(axis)} 값 더하기 — PKM 폴더의 값 안에서`;
 			add.addEventListener("click", () => actions.pickAdd(path, axis, rec.values[axis], () => undefined));
 		}
-		if (rec.tags.length > 0) {
+		if (rec.tags.length > 0 || editable) {
 			const line = el.createDiv({ cls: "a4p-hub-pr" });
 			line.createSpan({ cls: "a4p-hub-pr-key", text: "태그" });
 			const chips = line.createDiv({ cls: "a4p-hub-chips" });
 			for (const t of rec.tags) {
-				this.chip(chips, `is-tag${filter.tags.includes(t) ? " is-on" : ""}`, `#${t}`, null, () => this.mutate((f) => toggleTag(f, t)), "이 태그로 좁히기");
+				const on = filter.tags.includes(t);
+				const chip = this.chip(
+					chips,
+					`is-tag${on ? " is-on" : ""}`,
+					`#${t}`,
+					editable ? () => edit([{ kind: "tagRemove", value: t }], `#${t} 빼기`) : null,
+					() => this.mutate((f) => toggleTag(f, t)),
+					on ? "조건에서 빼기" : "이 태그로 좁히기",
+				);
+				const x = chip.querySelector<HTMLElement>(".a4p-hub-chip-x");
+				if (x) x.title = "이 노트에서 빼기";
+			}
+			if (editable) {
+				const add = chips.createSpan({ cls: "a4p-hub-add", text: "+" });
+				add.title = "태그 더하기 — 볼트에서 쓰는 태그 가운데 고르거나 새로 적습니다";
+				add.addEventListener("click", () => actions.pickTag(path, rec.tags));
 			}
 		}
 		if (editable && actions.canClassify) {
@@ -1276,6 +1291,14 @@ export class HubUI extends Component {
 		if (actions.canClassify) {
 			btn("템플릿으로 분류", "고른 노트에 분류 템플릿을 돌려 제안을 받습니다(제안을 보고 적용)", () => actions.classify(recs().map((r) => r.path)));
 		}
+		const trash = el.createEl("button", { cls: "a4p-hub-selbtn is-danger", text: "휴지통으로" });
+		trash.title = "고른 노트를 휴지통으로 옮깁니다(영구 삭제 아님 · 옮기기 전에 목록을 보여 줍니다)";
+		trash.addEventListener("click", () =>
+			actions.trashNotes(
+				recs().map((r) => r.path),
+				(gone) => this.afterTrash(gone),
+			),
+		);
 		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 미리보기를 보여 줍니다" });
 		if (this.selected.size < this.sorted.length) {
 			const all = el.createSpan({ cls: "a4p-hub-clear", text: `결과 ${this.sorted.length.toLocaleString()}개 모두 고르기` });
@@ -1291,6 +1314,17 @@ export class HubUI extends Component {
 			this.syncChecks();
 			this.renderSel();
 		});
+	}
+
+	/** 휴지통으로 옮긴 뒤 — 없어진 노트를 고른 줄 · 미리보기에서 걷어 낸다(목록은 색인이 바뀌며 다시 그려진다) */
+	private afterTrash(gone: string[]): void {
+		const set = new Set(gone);
+		for (const path of gone) this.selected.delete(path);
+		if (this.cursor && set.has(this.cursor)) this.cursor = null;
+		const shown = this.preview.file;
+		if (shown && set.has(shown.path)) this.preview.close();
+		this.syncChecks();
+		this.renderSel();
 	}
 
 	/** 되돌리기 단추 — 되돌릴 작업이 있을 때만 켠다 */
