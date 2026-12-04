@@ -1,11 +1,49 @@
 /* A4P WORD 허브 — 왼쪽 필터 · 가운데 목록 · 오른쪽 미리보기 */
 
-.a4p-hub {
+/*
+ * 축 색(W · O · R · D)은 옵시디언 팔레트에서 가져와 테마를 따라간다.
+ * 큰 창 밖에 뜨는 창(여러 개 고르기 · 바뀔 내용 미리보기 · 자동완성)에서도 쓰므로 body에 둔다.
+ *
+ * 바탕 · 테두리 · 점에는 --hub-w 같은 원색을, 글자에는 --hub-w-ink 같은 「글자용」 색을 쓴다.
+ * 원색 그대로는 밝은 테마의 작은 글자에서 대비가 2:1 안팎이라(기준 4.5:1) 본문 글자색을 섞어 진하게 한다.
+ * color-mix를 모르는 오래된 화면에서는 원색을 그대로 쓴다(@supports로 가른다).
+ */
+body {
 	--hub-w: var(--color-blue-rgb, 59, 130, 196);
 	--hub-o: var(--color-orange-rgb, 217, 130, 43);
 	--hub-r: var(--color-green-rgb, 58, 157, 110);
 	--hub-d: var(--color-purple-rgb, 142, 91, 208);
-	--hub-t: var(--mono-rgb-100, 128, 128, 128);
+	--hub-y: var(--color-yellow-rgb, 200, 170, 60);
+	--hub-w-ink: rgb(var(--hub-w));
+	--hub-o-ink: rgb(var(--hub-o));
+	--hub-r-ink: rgb(var(--hub-r));
+	--hub-d-ink: rgb(var(--hub-d));
+	--hub-y-ink: rgb(var(--hub-y));
+	--hub-ok-ink: var(--text-success);
+	--hub-warn-ink: var(--text-warning, var(--text-muted));
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+	body {
+		--hub-w-ink: color-mix(in srgb, rgb(var(--hub-w)) 75%, var(--text-normal));
+		--hub-o-ink: color-mix(in srgb, rgb(var(--hub-o)) 85%, var(--text-normal));
+		--hub-r-ink: color-mix(in srgb, rgb(var(--hub-r)) 85%, var(--text-normal));
+		--hub-d-ink: color-mix(in srgb, rgb(var(--hub-d)) 80%, var(--text-normal));
+		--hub-y-ink: color-mix(in srgb, rgb(var(--hub-y)) 85%, var(--text-normal));
+	}
+
+	body.theme-light {
+		--hub-w-ink: color-mix(in srgb, rgb(var(--hub-w)) 55%, var(--text-normal));
+		--hub-o-ink: color-mix(in srgb, rgb(var(--hub-o)) 45%, var(--text-normal));
+		--hub-r-ink: color-mix(in srgb, rgb(var(--hub-r)) 45%, var(--text-normal));
+		--hub-d-ink: color-mix(in srgb, rgb(var(--hub-d)) 60%, var(--text-normal));
+		--hub-y-ink: color-mix(in srgb, rgb(var(--hub-y)) 45%, var(--text-normal));
+		--hub-ok-ink: color-mix(in srgb, var(--text-success) 45%, var(--text-normal));
+		--hub-warn-ink: color-mix(in srgb, var(--text-warning, var(--text-muted)) 45%, var(--text-normal));
+	}
+}
+
+.a4p-hub {
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -141,10 +179,10 @@
 	color: var(--text-normal);
 }
 
-.a4p-hub-ax.is-W .a4p-hub-ax-name { color: rgb(var(--hub-w)); }
-.a4p-hub-ax.is-O .a4p-hub-ax-name { color: rgb(var(--hub-o)); }
-.a4p-hub-ax.is-R .a4p-hub-ax-name { color: rgb(var(--hub-r)); }
-.a4p-hub-ax.is-D .a4p-hub-ax-name { color: rgb(var(--hub-d)); }
+.a4p-hub-ax.is-W .a4p-hub-ax-name { color: var(--hub-w-ink); }
+.a4p-hub-ax.is-O .a4p-hub-ax-name { color: var(--hub-o-ink); }
+.a4p-hub-ax.is-R .a4p-hub-ax-name { color: var(--hub-r-ink); }
+.a4p-hub-ax.is-D .a4p-hub-ax-name { color: var(--hub-d-ink); }
 
 .a4p-hub-ax-kor {
 	flex: 1;
@@ -187,13 +225,13 @@
 }
 
 .a4p-hub-fv-n {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
 	font-size: var(--font-ui-smaller);
 }
 
 .a4p-hub-fv.is-on {
-	background: rgba(var(--interactive-accent-rgb, 125, 63, 150), 0.18);
+	background: hsla(var(--interactive-accent-hsl), 0.18);
 	border-color: var(--interactive-accent);
 }
 
@@ -376,10 +414,10 @@
 	line-height: 1;
 }
 
-.a4p-hub-chip.is-W.is-on { --hub-chip-solid: rgb(var(--hub-w)); border-color: rgb(var(--hub-w)); background: rgba(var(--hub-w), 0.3); }
-.a4p-hub-chip.is-O.is-on { --hub-chip-solid: rgb(var(--hub-o)); border-color: rgb(var(--hub-o)); background: rgba(var(--hub-o), 0.3); }
-.a4p-hub-chip.is-R.is-on { --hub-chip-solid: rgb(var(--hub-r)); border-color: rgb(var(--hub-r)); background: rgba(var(--hub-r), 0.3); }
-.a4p-hub-chip.is-D.is-on { --hub-chip-solid: rgb(var(--hub-d)); border-color: rgb(var(--hub-d)); background: rgba(var(--hub-d), 0.3); }
+.a4p-hub-chip.is-W.is-on { --hub-chip-solid: var(--hub-w-ink); border-color: rgb(var(--hub-w)); background: rgba(var(--hub-w), 0.3); }
+.a4p-hub-chip.is-O.is-on { --hub-chip-solid: var(--hub-o-ink); border-color: rgb(var(--hub-o)); background: rgba(var(--hub-o), 0.3); }
+.a4p-hub-chip.is-R.is-on { --hub-chip-solid: var(--hub-r-ink); border-color: rgb(var(--hub-r)); background: rgba(var(--hub-r), 0.3); }
+.a4p-hub-chip.is-D.is-on { --hub-chip-solid: var(--hub-d-ink); border-color: rgb(var(--hub-d)); background: rgba(var(--hub-d), 0.3); }
 
 .a4p-hub-chip.is-off {
 	border-style: dashed;
@@ -479,7 +517,7 @@
 }
 
 .a4p-hub-row.is-active {
-	background: rgba(var(--interactive-accent-rgb, 125, 63, 150), 0.16);
+	background: hsla(var(--interactive-accent-hsl), 0.16);
 }
 
 .a4p-hub-date {
@@ -506,17 +544,17 @@
 
 .a4p-hub-wpill {
 	background: rgba(var(--hub-w), 0.16);
-	color: rgb(var(--hub-w));
+	color: var(--hub-w-ink);
 	font-variant-numeric: tabular-nums;
 }
 
 .a4p-hub-rpill {
 	background: rgba(var(--hub-r), 0.16);
-	color: rgb(var(--hub-r));
+	color: var(--hub-r-ink);
 }
 
-.a4p-hub-rpill[data-order="0"] { background: rgba(var(--hub-o), 0.16); color: rgb(var(--hub-o)); }
-.a4p-hub-rpill[data-order="1"] { background: rgba(var(--color-yellow-rgb, 200, 170, 60), 0.2); color: rgb(var(--color-yellow-rgb, 160, 130, 30)); }
+.a4p-hub-rpill[data-order="0"] { background: rgba(var(--hub-o), 0.16); color: var(--hub-o-ink); }
+.a4p-hub-rpill[data-order="1"] { background: rgba(var(--hub-y), 0.2); color: var(--hub-y-ink); }
 .a4p-hub-rpill[data-order="3"] { background: var(--background-modifier-hover); color: var(--text-muted); }
 
 .a4p-hub-wpill.is-none,
@@ -692,7 +730,7 @@
 }
 
 .a4p-hub-settings .a4p-hub-status.is-ok {
-	color: var(--text-success);
+	color: var(--hub-ok-ink);
 }
 
 .a4p-hub-settings .a4p-hub-status.is-bad {
@@ -712,9 +750,9 @@
 .a4p-hub-cb {
 	width: 14px;
 	height: 14px;
-	border: 1px solid var(--text-faint);
+	border: 1px solid var(--text-muted);
 	border-radius: 3px;
-	opacity: 0.35;
+	opacity: 0.6;
 	cursor: pointer;
 }
 
@@ -731,7 +769,7 @@
 }
 
 .a4p-hub-row.is-checked {
-	background: rgba(var(--interactive-accent-rgb, 125, 63, 150), 0.08);
+	background: hsla(var(--interactive-accent-hsl), 0.08);
 }
 
 .a4p-hub-selbar {
@@ -741,7 +779,7 @@
 	gap: 8px;
 	padding: 8px 14px;
 	border-top: 1px solid var(--interactive-accent);
-	background: rgba(var(--interactive-accent-rgb, 125, 63, 150), 0.12);
+	background: hsla(var(--interactive-accent-hsl), 0.12);
 	flex-shrink: 0;
 }
 
@@ -755,9 +793,13 @@
 	cursor: pointer;
 }
 
+.a4p-hub button.a4p-hub-selmore {
+	color: var(--text-muted);
+}
+
 .a4p-hub-selnote {
 	flex: 1;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
 
@@ -903,7 +945,7 @@
 }
 
 .a4p-hub-bulk-note {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
 
@@ -955,7 +997,7 @@
 }
 
 .a4p-hub-bulk-after {
-	color: var(--text-success);
+	color: var(--hub-ok-ink);
 }
 
 .a4p-hub-bulk-more {
@@ -1074,13 +1116,13 @@
 }
 
 .a4p-hub-cl-msg {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 	line-height: 1.6;
 }
 
 .a4p-hub-cl-msg.is-warn {
-	color: var(--text-warning, var(--text-muted));
+	color: var(--hub-warn-ink);
 }
 
 .a4p-hub button.a4p-hub-pr-classify {
@@ -1090,21 +1132,12 @@
 
 /* ── 노트를 휴지통으로 ── */
 
-.a4p-hub button.a4p-hub-selbtn.is-danger {
-	color: var(--text-error);
-}
-
-.a4p-hub button.a4p-hub-selbtn.is-danger:hover {
-	background: var(--background-modifier-error);
-	color: var(--text-on-accent);
-}
-
 .a4p-hub-trash-warn {
-	color: var(--text-warning, var(--text-error));
+	color: var(--hub-warn-ink);
 }
 
 .a4p-hub-trash-link {
-	color: var(--text-warning, var(--text-error));
+	color: var(--hub-warn-ink);
 }
 
 /* ── 여러 개 고르기 창 ── */
@@ -1309,10 +1342,10 @@
 	font-weight: var(--font-semibold);
 }
 
-.a4p-hub-map-title.is-W { color: rgb(var(--hub-w)); }
-.a4p-hub-map-title.is-O { color: rgb(var(--hub-o)); }
-.a4p-hub-map-title.is-R { color: rgb(var(--hub-r)); }
-.a4p-hub-map-title.is-D { color: rgb(var(--hub-d)); }
+.a4p-hub-map-title.is-W { color: var(--hub-w-ink); }
+.a4p-hub-map-title.is-O { color: var(--hub-o-ink); }
+.a4p-hub-map-title.is-R { color: var(--hub-r-ink); }
+.a4p-hub-map-title.is-D { color: var(--hub-d-ink); }
 
 .a4p-hub-map-row {
 	display: grid;
@@ -1395,7 +1428,12 @@
 .a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l3,
 .a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l4 {
 	border-color: transparent;
+}
+
+/* 흰 글자는 가장 진한 칸에만 — 셋째 단계 칸은 밝은 테마에서 흰 글자가 2:1밖에 안 된다 */
+.a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-l4 {
 	color: var(--text-on-accent);
+	font-weight: var(--font-semibold);
 }
 
 .a4p-hub .a4p-hub-cells button.a4p-hub-cell.is-on {
@@ -1417,9 +1455,8 @@
 }
 
 .a4p-hub-cell-n {
-	font-size: 10px;
+	font-size: var(--font-ui-smaller);
 	font-variant-numeric: tabular-nums;
-	opacity: 0.8;
 }
 
 .a4p-hub-legend {
@@ -1537,9 +1574,9 @@
 	cursor: pointer;
 }
 
-.a4p-hub-cross-cell.is-l3,
 .a4p-hub-cross-cell.is-l4 {
 	color: var(--text-on-accent);
+	font-weight: var(--font-semibold);
 }
 
 .a4p-hub-cross-cell:not(.is-l0):hover {
@@ -1854,4 +1891,84 @@
 .a4p-hub.is-dragsel .a4p-hub-row {
 	user-select: none;
 	cursor: default;
+}
+
+/* ── 휴지통 창: 「되돌릴 수 없다」는 가장 중요한 안내 — 흐린 글자로 두지 않는다 ── */
+
+.modal.a4p-hub-trash .a4p-hub-bulk-head .a4p-hub-bulk-note {
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+}
+
+/* ── 분류 제안: 닫기 전 확인 · 모아 둔 알림 ── */
+
+.a4p-hub-cl-ask {
+	flex: 1;
+	min-width: 0;
+	color: var(--hub-warn-ink);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.a4p-hub-cl-notices {
+	margin-top: 4px;
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-cl-notices summary {
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.a4p-hub-bulk-foot {
+	flex-wrap: wrap;
+}
+
+/* ── 키보드 포커스 ──
+   위의 단추 규칙들이 box-shadow를 지워 옵시디언의 포커스 고리도 함께 사라진다 — 키보드로 옮길 때만 되살린다. */
+
+.a4p-hub button:focus-visible,
+.a4p-hub-bulk button:focus-visible,
+.a4p-hub [tabindex]:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--interactive-accent);
+}
+
+.a4p-hub-list:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+/* ── 터치 화면(폰 · 태블릿) ──
+   마우스를 올려야 나타나던 단추는 손가락으로는 닿을 길이 없다 — 늘 보이게 하고 누를 자리를 넓힌다. */
+
+@media (hover: none) {
+	.a4p-hub-fv-more {
+		display: inline;
+		padding: 4px 10px;
+	}
+
+	.a4p-hub-pv-props .a4p-hub-chip-x {
+		opacity: 0.7;
+		width: auto;
+		padding: 2px 6px;
+	}
+
+	.a4p-hub-cb {
+		opacity: 1;
+	}
+}
+
+body.is-mobile .a4p-hub-fv-more {
+	display: inline;
+	padding: 4px 10px;
+}
+
+body.is-mobile .a4p-hub-pv-props .a4p-hub-chip-x {
+	opacity: 0.7;
+	width: auto;
+	padding: 2px 6px;
+}
+
+body.is-mobile .a4p-hub-cb {
+	opacity: 1;
 }

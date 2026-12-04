@@ -246,8 +246,15 @@ export class HubSettingTab extends PluginSettingTab {
 			status.toggleClass("is-bad", !st.ok);
 			status.setText(st.ok ? `✓ 템플릿 「${st.template.basename}」을 찾았습니다 · Templater 켜짐` : `✗ ${st.reason}`);
 			const line = (text: string) => status.createDiv({ text });
-			line(scan.hosts.length > 0 ? `※ 실행하면 노트 내용이 밖으로 나갑니다 → ${scan.hosts.join(" · ")} (비용은 템플릿에 적어 둔 열쇠로 청구)` : "※ 템플릿에서 밖으로 나가는 주소는 찾지 못했습니다.");
-			if (!scan.writesFrontmatter) line("※ 속성을 쓰는 부분(processFrontMatter)을 찾지 못했습니다 — 허브가 제안을 받지 못할 수 있습니다.");
+			line(
+				scan.hosts.length > 0
+					? `※ 실행하면 노트 내용이 밖으로 나갑니다 → ${scan.hosts.join(" · ")} (비용은 템플릿에 적어 둔 열쇠로 청구)`
+					: scan.requests
+						? "※ 밖으로 요청을 보내는 부분이 있지만, 어디로 보내는지는 읽어 내지 못했습니다."
+						: "※ 템플릿 글에 밖으로 나가는 주소는 보이지 않습니다(글자로 적힌 주소만 살핍니다).",
+			);
+			if (scan.external) line("※ 다른 스크립트 · 템플릿을 불러 씁니다 — 그 안에서 하는 일은 살펴보지 못했습니다.");
+			if (!scan.writesFrontmatter) line("※ 속성을 쓰는 부분을 찾지 못했습니다 — 허브가 제안을 받지 못할 수 있습니다.");
 			if (scan.otherWrites) line("※ 속성 말고 노트 · 파일을 직접 고치는 부분이 있습니다 — 그런 쓰기는 미리 보여 주거나 되돌릴 수 없습니다.");
 			if (scan.prompts) line("※ 실행 중에 물어보는 창을 띄우는 템플릿입니다 — 여러 노트에 돌리면 노트마다 답해야 합니다.");
 		};

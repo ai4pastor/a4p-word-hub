@@ -40,11 +40,25 @@ export interface UndoResult {
 	skipped: number;
 	/** 없어진 노트 수 */
 	missing: number;
+	/** 쓰지 못한 노트 수 — 기록에 남겨 두어 다시 되돌릴 수 있다 */
+	failed: number;
 }
 
 const HISTORY_FILE = "history.json";
 const HISTORY_MAX = 10;
+/** 기록 파일의 크기 한도(글자 수) — 넘으면 오래된 작업부터 버린다. 가장 최근 작업은 늘 남긴다 */
+const HISTORY_CHARS_MAX = 4_000_000;
+/** 여러 노트를 쓰는 동안 이만큼마다 기록을 저장한다 — 도중에 앱이 꺼져도 이미 쓴 노트는 되돌릴 수 있게 */
+const SAVE_EVERY = 20;
 const PROGRESS_FROM = 25;
+
+function isKeyChange(c: unknown): c is KeyChange {
+	return !!c && typeof c === "object" && typeof (c as KeyChange).key === "string";
+}
+
+function isBatchItem(it: unknown): it is BatchItem {
+	return !!it && typeof it === "object" && typeof (it as BatchItem).path === "string" && Array.isArray((it as BatchItem).changes) && (it as BatchItem).changes.every(isKeyChange);
+}
 
 export class HubWriter {
 	private history: Batch[] = [];
@@ -113,12 +127,20 @@ export class HubWriter {
 		const failed: string[] = [];
 		const total = plan.notes.length;
 		const progress = total >= PROGRESS_FROM ? new Notice(`속성을 고치는 중… 0 / ${total}`, 0) : null;
+		// 기록은 첫 노트를 쓰자마자 넣고 조금씩 저장한다(items는 같은 배열이라 쓰는 대로 늘어난다)
+		let batch: Batch | null = null;
+		let unsaved = 0;
 		try {
+			await this.load();
 			for (let i = 0; i < total; i++) {
 				const { file } = plan.notes[i];
 				const ops = plan.notes[i].ops ?? plan.ops;
 				try {
 					await this.saveIfOpen(file);
+					// 미리보기 뒤에 노트가 바뀌어 고칠 것이 없어졌으면 아예 쓰지 않는다
+					// (옵시디언은 아무것도 안 바꿔도 머리말을 다시 적는다 — 한 줄 목록 · 007 같은 글자가 달라진다)
+					const cached = this.frontmatter(file);
+					if (cached && planNote(cached, ops, props, ctx).length === 0) continue;
 					let changes: KeyChange[] = [];
 					// processFrontMatter는 부를 때마다 fileManager에서 꺼낸다(다른 플러그인이 잠시 바꿔 끼운 함수를 타야 한다)
 					await this.app.fileManager.processFrontMatter(
@@ -129,7 +151,18 @@ export class HubWriter {
 							for (const op of ops) applyOp(fm, op, props, ctx);
 						}),
 					);
-					if (changes.length > 0) items.push({ path: file.path, changes });
+					if (changes.length > 0) {
+						items.push({ path: file.path, changes });
+						if (!batch) {
+							batch = { id: ++this.seq, label: plan.label, time: Date.now(), items };
+							this.history.push(batch);
+							if (this.history.length > HISTORY_MAX) this.history = this.history.slice(-HISTORY_MAX);
+						}
+						if (++unsaved >= SAVE_EVERY) {
+							unsaved = 0;
+							await this.save();
+						}
+					}
 				} catch (e) {
 					console.error("A4P WORD 허브: 속성을 쓰지 못했습니다", file.path, e);
 					failed.push(file.path);
@@ -138,12 +171,8 @@ export class HubWriter {
 			}
 		} finally {
 			progress?.hide();
+			if (batch) await this.save();
 			this.busy = false;
-		}
-		let batch: Batch | null = null;
-		if (items.length > 0) {
-			batch = { id: ++this.seq, label: plan.label, time: Date.now(), items };
-			await this.push(batch);
 		}
 		return { written: items.length, failed, batch };
 	}
@@ -158,16 +187,18 @@ export class HubWriter {
 		return this.history[this.history.length - 1] ?? null;
 	}
 
-	/** 가장 최근 작업을 되돌린다 */
-	async undoLast(): Promise<UndoResult | null> {
+	/** 가장 최근 작업을 되돌린다. 다른 쓰기가 진행 중이면 "busy" */
+	async undoLast(): Promise<UndoResult | "busy" | null> {
 		await this.load();
-		if (this.busy) return null;
+		if (this.busy) return "busy";
 		const batch = this.history[this.history.length - 1];
 		if (!batch) return null;
 		this.busy = true;
-		const result: UndoResult = { label: batch.label, restored: 0, skipped: 0, missing: 0 };
+		const result: UndoResult = { label: batch.label, restored: 0, skipped: 0, missing: 0, failed: 0 };
 		const total = batch.items.length;
 		const progress = total >= PROGRESS_FROM ? new Notice(`되돌리는 중… 0 / ${total}`, 0) : null;
+		/** 쓰지 못한 노트 — 기록에 남겨 두어 다시 되돌릴 수 있게 한다 */
+		const left: BatchItem[] = [];
 		try {
 			for (let i = 0; i < total; i++) {
 				const item = batch.items[i];
@@ -183,20 +214,27 @@ export class HubWriter {
 					result.skipped += item.changes.length;
 					continue;
 				}
+				let restored = 0;
+				let skipped = 0;
 				try {
 					await this.saveIfOpen(file);
 					await this.app.fileManager.processFrontMatter(
 						file,
 						ownWrite((fm: Frontmatter) => {
+							restored = 0;
+							skipped = 0;
 							for (const c of item.changes) {
-								if (revertChange(fm, c)) result.restored++;
-								else result.skipped++;
+								if (revertChange(fm, c)) restored++;
+								else skipped++;
 							}
 						}),
 					);
+					result.restored += restored;
+					result.skipped += skipped;
 				} catch (e) {
 					console.error("A4P WORD 허브: 되돌리지 못했습니다", item.path, e);
-					result.skipped += item.changes.length;
+					result.failed++;
+					left.push(item);
 				}
 				if (progress && (i % 10 === 9 || i === total - 1)) progress.setMessage(`되돌리는 중… ${i + 1} / ${total}`);
 			}
@@ -204,9 +242,36 @@ export class HubWriter {
 			progress?.hide();
 			this.busy = false;
 		}
-		this.history.pop();
+		// 쓰지 못한 노트가 있으면 그것만 기록에 남긴다 — 통째로 버리면 다시 되돌릴 길이 없다
+		if (left.length > 0) batch.items = left;
+		else this.history.pop();
 		await this.save();
 		return result;
+	}
+
+	/**
+	 * 노트 · 폴더의 이름이 바뀌거나 옮겨졌을 때 — 기록에 적힌 경로를 따라 바꾼다.
+	 * 안 바꾸면 고친 뒤 이름을 바꾼 노트는 「없어진 노트」가 되어 되돌릴 수 없다.
+	 */
+	onRename(from: string, to: string): void {
+		void (async () => {
+			try {
+				await this.load();
+				let changed = false;
+				for (const batch of this.history) {
+					for (const item of batch.items) {
+						const p = item.path.normalize("NFC");
+						if (p === from) item.path = to;
+						else if (p.startsWith(from + "/")) item.path = to + p.slice(from.length);
+						else continue;
+						changed = true;
+					}
+				}
+				if (changed) await this.save();
+			} catch (e) {
+				console.error("A4P WORD 허브: 작업 기록의 경로를 맞추지 못했습니다", e);
+			}
+		})();
 	}
 
 	/** 그 노트가 편집기에 열려 있으면 먼저 저장한다 — 치던 글이 디스크보다 앞서 있을 수 있다 */
@@ -236,9 +301,14 @@ export class HubWriter {
 			if (!(await this.app.vault.adapter.exists(path))) return;
 			const raw = JSON.parse(await this.app.vault.adapter.read(path)) as unknown;
 			if (!Array.isArray(raw)) return;
-			const older = raw.filter(
-				(b): b is Batch => !!b && typeof b === "object" && typeof (b as Batch).label === "string" && Array.isArray((b as Batch).items),
-			);
+			// 손으로 고쳤거나 깨진 기록은 읽을 수 있는 항목만 남긴다 — 모양이 다른 항목 하나가 되돌리기 전체를 멈추지 않게
+			const older: Batch[] = [];
+			for (const b of raw) {
+				if (!b || typeof b !== "object" || typeof (b as Batch).label !== "string" || !Array.isArray((b as Batch).items)) continue;
+				const items = ((b as Batch).items as unknown[]).filter(isBatchItem);
+				if (items.length === 0) continue;
+				older.push({ id: Number((b as Batch).id) || 0, label: (b as Batch).label, time: Number((b as Batch).time) || 0, items });
+			}
 			// 이번에 켠 뒤 이미 한 작업이 있으면 그 앞에 둔다
 			this.history = [...older, ...this.history].slice(-HISTORY_MAX);
 			this.seq = Math.max(this.seq, ...this.history.map((b) => b.id || 0));
@@ -247,18 +317,16 @@ export class HubWriter {
 		}
 	}
 
-	private async push(batch: Batch): Promise<void> {
-		await this.load();
-		this.history.push(batch);
-		if (this.history.length > HISTORY_MAX) this.history = this.history.slice(-HISTORY_MAX);
-		await this.save();
-	}
-
 	private async save(): Promise<void> {
 		const path = this.historyPath;
 		if (!path) return;
 		try {
-			await this.app.vault.adapter.write(path, JSON.stringify(this.history));
+			let json = JSON.stringify(this.history);
+			while (json.length > HISTORY_CHARS_MAX && this.history.length > 1) {
+				this.history.shift();
+				json = JSON.stringify(this.history);
+			}
+			await this.app.vault.adapter.write(path, json);
 		} catch (e) {
 			console.error("A4P WORD 허브: 작업 기록을 저장하지 못했습니다", e);
 		}

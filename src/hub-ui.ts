@@ -1,4 +1,4 @@
-import { Component, Menu, setIcon, TFile } from "obsidian";
+import { Component, Menu, Platform, setIcon, TFile } from "obsidian";
 import { EditOp } from "./edit";
 import { renderBoard, renderCross, renderMap, VIEW_LABEL, ViewContext, ViewKind } from "./hub-views";
 import type WordHubPlugin from "./main";
@@ -34,6 +34,10 @@ import { compareKo, displayTitle, displayValue } from "./text";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, NoteRecord } from "./word-index";
+
+/** 단축키 글자 — 맥은 기호, 윈도우 · 리눅스는 자판에 적힌 이름 */
+const KEY = Platform.isMacOS ? { alt: "⌥", shift: "⇧", mod: "⌘" } : { alt: "Alt", shift: "Shift", mod: "Ctrl" };
+
 
 /**
  * WORD 허브 화면 — 왼쪽 필터 · 가운데 목록 · 오른쪽 미리보기.
@@ -381,7 +385,7 @@ export class HubUI extends Component {
 			else await this.store.ensureReady(progress);
 		} catch (e) {
 			console.error("A4P WORD 허브: 볼트를 읽지 못했습니다", e);
-			this.message("볼트를 읽지 못했습니다. 개발자 콘솔의 오류를 확인해 주세요.");
+			this.message("볼트를 읽지 못했습니다. 위쪽의 「다시 읽기」(↻)를 눌러 보고, 계속 안 되면 옵시디언을 다시 켜 주세요.");
 			return;
 		} finally {
 			this.starting = false;
@@ -548,7 +552,7 @@ export class HubUI extends Component {
 				g.createSpan({ cls: "a4p-hub-fv-label", text: group });
 				this.moreBtn(g, axis, group);
 				g.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
-				g.title = "누르면 이 영역 전체 · ▸를 누르면 펼치기 · ⌥+누르면 빼고 보기";
+				g.title = `누르면 이 영역 전체 · ▸를 누르면 펼치기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
 				this.bindValue(g, axis, group);
 				shown++;
 				if (open) {
@@ -615,7 +619,7 @@ export class HubUI extends Component {
 		el.createSpan({ cls: "a4p-hub-fv-label", text: displayValue(label) });
 		if (value !== EMPTY) this.moreBtn(el, axis, value);
 		el.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
-		el.title = extra === "is-unknown" ? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기" : "누르면 고르기 · ⌥+누르면 빼고 보기";
+		el.title = extra === "is-unknown" ? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기 · 우클릭하면 할 일" : `누르면 고르기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
 		this.bindValue(el, axis, value);
 	}
 
@@ -670,9 +674,10 @@ export class HubUI extends Component {
 			if (e.altKey) this.mutate((f) => toggleExclude(f, axis, value));
 			else this.mutate((f) => toggleInclude(f, axis, value));
 		});
+		// 우클릭 · 길게 누르기는 차림표를 연다(빼고 보기도 그 안에 있다) — 옵시디언의 다른 곳과 같은 약속
 		el.addEventListener("contextmenu", (e) => {
 			e.preventDefault();
-			this.mutate((f) => toggleExclude(f, axis, value));
+			this.valueMenu(e, axis, value);
 		});
 	}
 
@@ -899,7 +904,7 @@ export class HubUI extends Component {
 		const on = this.selected.has(rec.path);
 		row.toggleClass("is-checked", on);
 		const cb = row.createSpan({ cls: "a4p-hub-cb" });
-		cb.title = "고르기 — 여러 노트를 한 번에 고칠 때 (⇧+클릭: 사이를 모두)";
+		cb.title = `고르기 — 여러 노트를 한 번에 고칠 때 (${KEY.shift}+클릭: 사이를 모두 · 스페이스: 지금 줄)`;
 		row.createSpan({ cls: rec.dateGuessed ? "a4p-hub-date is-guess" : "a4p-hub-date", text: shortDate(rec.date) }).title = rec.dateGuessed
 			? "파일 이름과 속성에 날짜가 없어 마지막으로 고친 날을 보여 줍니다"
 			: rec.date;
@@ -1144,7 +1149,7 @@ export class HubUI extends Component {
 			if (all) this.clearChecks();
 			else this.checkAll();
 		};
-		cb.title = all ? "고르기 풀기 (Esc)" : "결과를 모두 고르기 (⌘A)";
+		cb.title = all ? "고르기 풀기 (Esc)" : `결과를 모두 고르기 (${KEY.mod}+A)`;
 		cb.addEventListener("click", toggle);
 		label.addEventListener("click", toggle);
 		if (n > 0 && !all) {
@@ -1152,7 +1157,7 @@ export class HubUI extends Component {
 			none.title = "고르기 풀기 (Esc)";
 			none.addEventListener("click", () => this.clearChecks());
 		}
-		el.createSpan({ cls: "a4p-hub-listhead-hint", text: "네모 칸을 끌면 여러 줄 · ⇧+클릭은 사이를 모두" });
+		el.createSpan({ cls: "a4p-hub-listhead-hint", text: `네모 칸을 끌면 여러 줄 · ${KEY.shift}+클릭은 사이를 모두` });
 	}
 
 	private checkAll(): void {
@@ -1285,43 +1290,58 @@ export class HubUI extends Component {
 		const actions = this.plugin.actions;
 		const recs = () => this.selectedRecords();
 		el.createEl("strong", { text: `${this.selected.size.toLocaleString()}개 고름` });
+		const none = el.createSpan({ cls: "a4p-hub-clear", text: "풀기" });
+		none.title = "고르기 풀기 (Esc)";
+		none.addEventListener("click", () => this.clearChecks());
 		const btn = (text: string, title: string, onClick: () => void) => {
 			const b = el.createEl("button", { cls: "a4p-hub-selbtn", text });
 			b.title = title;
 			b.addEventListener("click", onClick);
 		};
+		// 막대에는 늘 쓰는 넷만 — 나머지와 휴지통은 「더 보기」 안에(휴지통은 맨 아래, 따로 떼어서)
 		btn("값 더하기", "고른 노트에 값 · 태그를 더합니다(여러 개를 한 번에)", () => actions.bulkAdd(recs()));
 		btn("값 빼기", "고른 노트에서 값 · 태그를 뺍니다(여러 개를 한 번에)", () => actions.bulkRemove(recs()));
 		btn("값 바꾸기", "고른 노트의 값 하나를 다른 값으로 바꿉니다", () => actions.bulkReplace(recs()));
 		btn("단계 옮기기", "고른 노트의 Route를 정합니다", () => actions.bulkRoute(recs()));
-		btn("값 입히기", "기준 노트 하나를 고르면 그 노트의 WORD 값을 고른 노트에 입힙니다(칸별로 고르고, 보고 적용)", () => actions.imprint(recs()));
+		const more = el.createEl("button", { cls: "a4p-hub-selbtn a4p-hub-selmore", text: "더 보기 ▾" });
+		more.title = "템플릿으로 분류 · 값 입히기 · 속성 고치기 · 휴지통으로";
+		more.addEventListener("click", (e) => this.selMenu(e, more));
+		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 바뀔 내용을 보여 줍니다" });
+	}
+
+	/** 고른 줄 막대의 「더 보기」 — 가끔 쓰는 일과, 맨 아래 따로 뗀 휴지통 */
+	private selMenu(e: MouseEvent, anchor: HTMLElement): void {
+		const actions = this.plugin.actions;
+		const recs = () => this.selectedRecords();
+		const menu = new Menu().setUseNativeMenu(false);
 		if (actions.canClassify) {
-			btn("템플릿으로 분류", "고른 노트에 분류 템플릿을 돌려 제안을 받습니다(제안을 보고 적용)", () => actions.classify(recs().map((r) => r.path)));
+			menu.addItem((it) =>
+				it
+					.setTitle("템플릿으로 분류…")
+					.setIcon("wand")
+					.onClick(() => actions.classify(recs().map((r) => r.path))),
+			);
 		}
-		btn("속성 고치기", "author · source 같은 다른 속성을 고른 노트에 넣거나 뺍니다(WORD 축 · 태그는 위 단추로)", () => actions.editProps(recs()));
-		const trash = el.createEl("button", { cls: "a4p-hub-selbtn is-danger", text: "휴지통으로" });
-		trash.title = "고른 노트를 휴지통으로 옮깁니다(영구 삭제 아님 · 옮기기 전에 목록을 보여 줍니다)";
-		trash.addEventListener("click", () =>
-			actions.trashNotes(
-				recs().map((r) => r.path),
-				(gone) => this.afterTrash(gone),
-			),
+		menu.addItem((it) => it.setTitle("값 입히기… (기준 노트의 값을 고른 노트에)").setIcon("stamp").onClick(() => actions.imprint(recs())));
+		menu.addItem((it) => it.setTitle("속성 고치기… (author · source 같은 다른 속성)").setIcon("list-plus").onClick(() => actions.editProps(recs())));
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle("휴지통으로… (영구 삭제 아님 · 옮기기 전에 목록을 보여 줍니다)")
+				.setIcon("trash-2")
+				.setWarning(true)
+				.onClick(() =>
+					actions.trashNotes(
+						recs().map((r) => r.path),
+						(gone) => this.afterTrash(gone),
+					),
+				),
 		);
-		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 미리보기를 보여 줍니다" });
-		if (this.selected.size < this.sorted.length) {
-			const all = el.createSpan({ cls: "a4p-hub-clear", text: `결과 ${this.sorted.length.toLocaleString()}개 모두 고르기` });
-			all.addEventListener("click", () => {
-				for (const r of this.sorted) this.selected.add(r.path);
-				this.syncChecks();
-				this.renderSel();
-			});
-		}
-		const none = el.createSpan({ cls: "a4p-hub-clear", text: "고르기 풀기" });
-		none.addEventListener("click", () => {
-			this.selected.clear();
-			this.syncChecks();
-			this.renderSel();
-		});
+		// 키보드로 눌렀을 때(좌표 없음)는 단추 아래에 연다
+		if (e.detail === 0) {
+			const box = anchor.getBoundingClientRect();
+			menu.showAtPosition({ x: box.left, y: box.bottom + 4 });
+		} else menu.showAtMouseEvent(e);
 	}
 
 	/** 휴지통으로 옮긴 뒤 — 없어진 노트를 고른 줄 · 미리보기에서 걷어 낸다(목록은 색인이 바뀌며 다시 그려진다) */
@@ -1658,6 +1678,11 @@ export class HubUI extends Component {
 			this.move(e.key === "ArrowDown" ? 1 : -1);
 			return;
 		}
+		if (e.key === " " && !inInput && !(target instanceof HTMLButtonElement) && this.session.view === "list" && this.cursor) {
+			e.preventDefault();
+			this.toggleCheck(this.cursor, e.shiftKey);
+			return;
+		}
 		if (e.key === "Enter") {
 			if (target instanceof HTMLButtonElement) return;
 			e.preventDefault();
@@ -1670,7 +1695,8 @@ export class HubUI extends Component {
 	private move(delta: number): void {
 		if (this.sorted.length === 0) return;
 		let i = this.cursor ? this.sorted.findIndex((r) => r.path === this.cursor) : -1;
-		i = i === -1 ? (delta > 0 ? 0 : this.sorted.length - 1) : Math.min(this.sorted.length - 1, Math.max(0, i + delta));
+		// 고른 줄이 없을 때 ↑는 「지금 그려 둔 마지막 줄」로 — 맨 끝으로 가면 결과 전체를 한꺼번에 그리느라 멈춘다
+		i = i === -1 ? (delta > 0 ? 0 : Math.max(0, Math.min(this.rendered, this.sorted.length) - 1)) : Math.min(this.sorted.length - 1, Math.max(0, i + delta));
 		while (i >= this.rendered && this.rendered < this.sorted.length) this.appendRows(ROW_CHUNK);
 		const rec = this.sorted[i];
 		this.cursor = rec.path;

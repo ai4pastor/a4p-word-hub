@@ -71,12 +71,22 @@ export class HubActions {
 
 	// ── 쓰기 ──────────────────────────────────────────────
 
+	/** 다른 쓰기가 끝나지 않았거나, PKM 폴더를 잃어 값 노트를 가려낼 수 없으면 막는다 */
+	private blocked(): boolean {
+		if (this.plugin.store.pkmMissing()) {
+			this.plugin.notice(`PKM 폴더 「${this.plugin.settings.pkmFolder}」를 찾지 못했습니다 — 값 노트를 가려낼 수 없어 고치기를 막았습니다. 설정에서 폴더를 다시 골라 주세요.`);
+			return true;
+		}
+		if (this.plugin.writer.isBusy) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다 — 끝난 뒤 다시 해 주세요.");
+			return true;
+		}
+		return false;
+	}
+
 	/** 여러 노트 — 바뀔 내용을 먼저 보여 주고, 「적용」을 누르면 쓴다 */
 	confirm(paths: string[], ops: EditOp[], label: string): void {
-		if (this.plugin.writer.isBusy) {
-			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
-			return;
-		}
+		if (this.blocked()) return;
 		const plan = this.plugin.writer.plan(paths, ops, label);
 		new BulkModal(this.app, plan, this.plugin.settings.props, async () => {
 			const res = await this.plugin.writer.apply(plan);
@@ -86,11 +96,11 @@ export class HubActions {
 
 	/** 노트 하나 — 묻지 않고 바로 쓴다(되돌리기로 돌릴 수 있다). 바뀐 것이 있으면 true */
 	async now(path: string, ops: EditOp[], label: string): Promise<boolean> {
-		if (this.plugin.writer.isBusy) return false;
+		if (this.blocked()) return false;
 		const plan = this.plugin.writer.plan([path], ops, label);
 		if (plan.notes.length === 0) return false;
 		const res = await this.plugin.writer.apply(plan);
-		if (res.failed.length > 0) this.plugin.notice("속성을 쓰지 못했습니다. 노트가 다른 곳에서 바뀌는 중인지 확인해 주세요.");
+		if (res.failed.length > 0) this.plugin.notice("속성을 쓰지 못했습니다 — 노트 맨 위 속성 칸(머리말)의 글이 깨져 있거나, 노트가 다른 곳에서 바뀌는 중일 수 있습니다.");
 		this.plugin.touchUndo();
 		return res.written > 0;
 	}
@@ -103,7 +113,18 @@ export class HubActions {
 	}
 
 	async undo(): Promise<void> {
-		const res = await this.plugin.writer.undoLast();
+		let res: Awaited<ReturnType<typeof this.plugin.writer.undoLast>>;
+		try {
+			res = await this.plugin.writer.undoLast();
+		} catch (e) {
+			console.error("A4P WORD 허브: 되돌리지 못했습니다", e);
+			this.plugin.notice("되돌리지 못했습니다 — 작업 기록을 읽는 데 문제가 있습니다.");
+			return;
+		}
+		if (res === "busy") {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다 — 끝난 뒤 다시 되돌려 주세요.");
+			return;
+		}
 		if (!res) {
 			this.plugin.notice("되돌릴 작업이 없습니다.");
 			return;
@@ -111,6 +132,7 @@ export class HubActions {
 		const parts = [`되돌렸습니다: ${res.label}`];
 		if (res.skipped > 0) parts.push(`그새 고쳐진 속성 ${res.skipped}개는 그대로 뒀습니다`);
 		if (res.missing > 0) parts.push(`없어진 노트 ${res.missing}개`);
+		if (res.failed > 0) parts.push(`노트 ${res.failed}개는 쓰지 못해 기록에 남겼습니다 — 「되돌리기」를 한 번 더 누르면 다시 해 봅니다`);
 		this.plugin.notice(parts.join(" · "));
 		this.plugin.touchUndo();
 	}
@@ -193,7 +215,8 @@ export class HubActions {
 	// ── 값 입히기(기준 노트의 값을 고른 노트에) ─────────────
 
 	imprint(records: NoteRecord[]): void {
-		if (this.plugin.classifying || this.plugin.writer.isBusy) {
+		if (this.blocked()) return;
+		if (this.plugin.classifying) {
 			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
 			return;
 		}
@@ -236,7 +259,8 @@ export class HubActions {
 
 	/** WORD 축 · 태그 말고 다른 속성(author · source …)을 고른 노트에 넣고 뺀다 */
 	editProps(records: NoteRecord[]): void {
-		if (this.plugin.classifying || this.plugin.writer.isBusy) {
+		if (this.blocked()) return;
+		if (this.plugin.classifying) {
 			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
 			return;
 		}
@@ -341,7 +365,8 @@ export class HubActions {
 	 * PKM 폴더의 값 노트 · 빼고 보는 폴더의 노트는 옮기지 않는다.
 	 */
 	trashNotes(paths: string[], onDone?: (gone: string[]) => void): void {
-		if (this.plugin.classifying || this.plugin.runner.isRunning || this.plugin.writer.isBusy || this.trashing) {
+		if (this.blocked()) return;
+		if (this.plugin.classifying || this.plugin.runner.isRunning || this.trashing) {
 			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
 			return;
 		}
@@ -369,7 +394,10 @@ export class HubActions {
 		const system = config !== "local";
 		const where = system ? "시스템 휴지통 (쓸 수 없는 기기에서는 볼트의 .trash 폴더)" : "볼트의 .trash 폴더";
 		new TrashModal(this.app, items, where, async () => {
-			const gone = await this.moveToTrash(files, system);
+			if (this.blocked()) return;
+			// 창이 떠 있는 동안 설정이나 폴더가 바뀌었을 수 있다 — 옮기는 순간에 한 번 더 가려낸다
+			const still = files.filter((f) => this.app.vault.getAbstractFileByPath(f.path) === f && this.plugin.store.inScope(nfc(f.path)));
+			const gone = await this.moveToTrash(still, system);
 			onDone?.(gone);
 		}).open();
 	}
@@ -424,8 +452,9 @@ export class HubActions {
 			this.plugin.notice(status.reason);
 			return;
 		}
-		if (this.plugin.classifying || runner.isRunning || this.plugin.writer.isBusy) {
-			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+		if (this.blocked()) return;
+		if (this.plugin.classifying || runner.isRunning) {
+			this.plugin.notice(runner.isRunning ? "앞서 돌린 템플릿이 아직 끝나지 않았습니다 — 끝난 뒤 다시 해 주세요." : "앞의 작업이 아직 끝나지 않았습니다.");
 			return;
 		}
 		const template = status.template;
@@ -513,12 +542,20 @@ export class HubActions {
 		return folderAxis(rel) === axis;
 	}
 
-	private nameProblem(axis: AxisId, name: string, folder: string, current?: string): string | null {
+	private nameProblem(axis: AxisId, name: string, folder: string, current?: string, isGroup = false): string | null {
 		if (!name) return "이름을 적어 주세요.";
 		const bad = badNameChar(name);
 		if (bad) return `이름에 「${bad}」는 쓸 수 없습니다.`;
+		if (name.startsWith(".")) return "이름은 점(.)으로 시작할 수 없습니다 — 옵시디언이 숨은 파일로 봅니다.";
 		if (name === current) return "지금 이름과 같습니다.";
 		if (this.tax.axisOf.has(name) || this.app.vault.getAbstractFileByPath(`${folder}/${name}.md`)) return "같은 이름의 값이 이미 있습니다.";
+		// 영역 묶음(📖)은 묶음 기호를 지켜야 한다 — 값 기호(📩)로 바꾸면 묶음이 값으로 바뀌어 그 아래 값들이 흩어진다
+		if (isGroup && current && markerAxis(current)?.isGroup) {
+			const marker = DEFAULT_MARKERS.group[0];
+			if (!markerAxis(name)?.isGroup) return `이름 앞 기호(${marker})가 있어야 영역 묶음으로 읽힙니다.`;
+			if (!stripVariation(name).replace(stripVariation(marker), "").trim()) return "기호 뒤에 이름을 적어 주세요.";
+			return null;
+		}
 		// 그 축의 값들이 기호를 쓰고 있으면 새 이름도 기호로 시작해야 한다(폴더로만 나눈 볼트는 기호 없이도 됨)
 		const entries = this.tax.entries[axis];
 		const marked = entries.filter((e) => markerAxis(e.value)).length;
@@ -557,7 +594,7 @@ export class HubActions {
 			],
 			initial: entry.value,
 			cta: "이름 바꾸기",
-			validate: (name) => this.nameProblem(entry.axis, name, folder, entry.value),
+			validate: (name) => this.nameProblem(entry.axis, name, folder, entry.value, entry.isGroup),
 			onSubmit: async (name) => {
 				try {
 					await this.app.fileManager.renameFile(file, `${folder}/${name}.md`);
@@ -566,6 +603,8 @@ export class HubActions {
 					this.plugin.notice("이름을 바꾸지 못했습니다. 같은 이름의 파일이 있는지 확인해 주세요.");
 					return;
 				}
+				// 걸어 둔 조건 · 저장한 보기에 든 옛 이름도 따라 바꾼다 — 안 바꾸면 목록이 0개가 된다
+				this.plugin.renameInFilters(entry.axis, entry.value, name);
 				if (entry.isGroup) {
 					this.plugin.notice(`이름을 바꿨습니다: ${name}`);
 					return;

@@ -1,0 +1,207 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { Notice, TFile } from "./obsidian-stub";
+import type WordHubPlugin from "../src/main";
+import { DEFAULT_PROPS, DEFAULT_RULES } from "../src/types";
+import { Frontmatter } from "../src/values";
+import { HubWriter } from "../src/writer";
+import { L, sampleTaxonomy } from "./helpers";
+
+/**
+ * 쓰기 · 되돌리기 — 가짜 볼트로 본다.
+ * 노트의 머리말은 notes에 객체로 들고, processFrontMatter는 그 객체를 그 자리에서 고친다(옵시디언과 같다).
+ */
+
+const HISTORY = ".obsidian/plugins/a4p-word-hub/history.json";
+
+interface Fake {
+	writer: HubWriter;
+	notes: Map<string, Frontmatter>;
+	disk: Map<string, string>;
+	/** 이 경로로 가는 쓰기는 실패한다 */
+	failing: Set<string>;
+	/** processFrontMatter가 불린 경로(차례대로) */
+	calls: string[];
+	/** 쓰기 직전에 부르는 갈고리 */
+	hook: { before: ((path: string) => void) | null };
+	rename(from: string, to: string): void;
+	saved(): { label: string; items: { path: string; changes: unknown[] }[] }[];
+}
+
+function fake(initial: Record<string, Frontmatter>): Fake {
+	const notes = new Map<string, Frontmatter>(Object.entries(initial));
+	const files = new Map<string, TFile>();
+	for (const path of notes.keys()) files.set(path, new TFile(path));
+	const disk = new Map<string, string>();
+	const failing = new Set<string>();
+	const calls: string[] = [];
+	const hook: Fake["hook"] = { before: null };
+	const app = {
+		vault: {
+			getAbstractFileByPath: (path: string) => files.get(path) ?? null,
+			adapter: {
+				exists: async (path: string) => disk.has(path),
+				read: async (path: string) => disk.get(path) ?? "",
+				write: async (path: string, data: string) => void disk.set(path, data),
+			},
+		},
+		metadataCache: { getFileCache: (file: TFile) => ({ frontmatter: notes.get(file.path) }) },
+		fileManager: {
+			processFrontMatter: async (file: TFile, fn: (fm: Frontmatter) => void) => {
+				hook.before?.(file.path);
+				calls.push(file.path);
+				if (failing.has(file.path)) throw new Error("쓰지 못함");
+				fn(notes.get(file.path) as Frontmatter);
+			},
+		},
+		workspace: { getLeavesOfType: () => [] },
+	};
+	const plugin = {
+		app,
+		manifest: { dir: ".obsidian/plugins/a4p-word-hub" },
+		settings: { props: DEFAULT_PROPS, rules: DEFAULT_RULES },
+		store: { taxonomy: sampleTaxonomy() },
+	} as unknown as WordHubPlugin;
+	return {
+		writer: new HubWriter(plugin),
+		notes,
+		disk,
+		failing,
+		calls,
+		hook,
+		rename(from, to) {
+			const file = files.get(from) as TFile;
+			files.delete(from);
+			file.move(to);
+			files.set(to, file);
+			notes.set(to, notes.get(from) as Frontmatter);
+			notes.delete(from);
+		},
+		saved: () => JSON.parse(disk.get(HISTORY) ?? "[]"),
+	};
+}
+
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+const ADD = [{ kind: "add" as const, axis: "D" as const, value: "🔖부활" }];
+
+beforeEach(() => {
+	Notice.shown.length = 0;
+});
+
+describe("쓰기 · 되돌리기", () => {
+	it("쓴 것은 기록에 남고, 되돌리면 원래대로", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] }, "b.md": { doctrine: [L("🔖부활")] } });
+		const plan = f.writer.plan(["a.md", "b.md"], ADD, "부활 더하기");
+		expect(plan.notes.map((n) => n.file.path)).toEqual(["a.md"]);
+		expect(plan.unchanged).toBe(1);
+		const res = await f.writer.apply(plan);
+		expect(res.written).toBe(1);
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖십자가"), L("🔖부활")] });
+		expect(f.saved()).toHaveLength(1);
+		expect(f.saved()[0].items.map((i) => i.path)).toEqual(["a.md"]);
+		const undone = await f.writer.undoLast();
+		expect(undone).toMatchObject({ restored: 1, skipped: 0, missing: 0, failed: 0 });
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖십자가")] });
+		expect(f.saved()).toEqual([]);
+		expect(await f.writer.undoLast()).toBeNull();
+	});
+
+	it("여러 노트를 쓰는 도중에도 기록을 저장한다 — 도중에 꺼져도 이미 쓴 노트는 되돌릴 수 있다", async () => {
+		const initial: Record<string, Frontmatter> = {};
+		for (let i = 0; i < 45; i++) initial[`n${String(i).padStart(2, "0")}.md`] = { doctrine: [L("🔖십자가")] };
+		const f = fake(initial);
+		let seenAt30 = -1;
+		f.hook.before = (path) => {
+			if (path === "n30.md") seenAt30 = f.saved()[0]?.items.length ?? 0;
+		};
+		const res = await f.writer.apply(f.writer.plan(Object.keys(initial), ADD, "부활 더하기"));
+		expect(res.written).toBe(45);
+		// 31번째 노트를 쓰기 직전, 디스크의 기록에는 앞의 노트가 이미 들어 있다
+		expect(seenAt30).toBeGreaterThanOrEqual(20);
+		expect(f.saved()[0].items).toHaveLength(45);
+	});
+
+	it("미리보기 뒤에 노트가 바뀌어 고칠 것이 없어졌으면 그 노트는 건드리지 않는다", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] }, "b.md": { doctrine: [L("🔖십자가")] } });
+		const plan = f.writer.plan(["a.md", "b.md"], ADD, "부활 더하기");
+		// 미리보기를 보는 사이 사람이 a에 같은 값을 직접 넣었다
+		f.notes.set("a.md", { doctrine: [L("🔖십자가"), L("🔖부활")] });
+		const res = await f.writer.apply(plan);
+		expect(res.written).toBe(1);
+		expect(f.calls).toEqual(["b.md"]);
+	});
+
+	it("쓰지 못한 노트는 실패로 세고 기록에 넣지 않는다", async () => {
+		const f = fake({ "a.md": { doctrine: [] }, "b.md": { doctrine: [] } });
+		f.failing.add("a.md");
+		const res = await f.writer.apply(f.writer.plan(["a.md", "b.md"], ADD, "부활 더하기"));
+		expect(res.failed).toEqual(["a.md"]);
+		expect(f.saved()[0].items.map((i) => i.path)).toEqual(["b.md"]);
+	});
+
+	it("되돌리다 쓰지 못한 노트는 기록에 남는다 — 한 번 더 되돌릴 수 있다", async () => {
+		const f = fake({ "a.md": { doctrine: [] }, "b.md": { doctrine: [] } });
+		await f.writer.apply(f.writer.plan(["a.md", "b.md"], ADD, "부활 더하기"));
+		f.failing.add("b.md");
+		const first = await f.writer.undoLast();
+		expect(first).toMatchObject({ restored: 1, failed: 1, skipped: 0 });
+		expect(f.saved()[0].items.map((i) => i.path)).toEqual(["b.md"]);
+		f.failing.clear();
+		const second = await f.writer.undoLast();
+		expect(second).toMatchObject({ restored: 1, failed: 0 });
+		expect(f.notes.get("b.md")).toEqual({ doctrine: [] });
+		expect(f.saved()).toEqual([]);
+	});
+
+	it("그새 사람이 고친 속성은 건드리지 않는다", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] } });
+		await f.writer.apply(f.writer.plan(["a.md"], ADD, "부활 더하기"));
+		f.notes.set("a.md", { doctrine: [L("🔖성육신")] });
+		const res = await f.writer.undoLast();
+		expect(res).toMatchObject({ restored: 0, skipped: 1 });
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖성육신")] });
+		expect(f.calls).toEqual(["a.md"]);
+	});
+
+	it("고친 뒤 이름을 바꾸거나 옮긴 노트도 되돌린다", async () => {
+		const f = fake({ "설교/a.md": { doctrine: [] }, "설교/b.md": { doctrine: [] } });
+		await f.writer.apply(f.writer.plan(["설교/a.md", "설교/b.md"], ADD, "부활 더하기"));
+		// 노트 하나는 이름을, 나머지는 폴더째 옮긴다
+		f.rename("설교/a.md", "설교/가.md");
+		f.writer.onRename("설교/a.md", "설교/가.md");
+		await tick();
+		f.rename("설교/가.md", "주일/가.md");
+		f.rename("설교/b.md", "주일/b.md");
+		f.writer.onRename("설교", "주일");
+		await tick();
+		expect(f.saved()[0].items.map((i) => i.path).sort()).toEqual(["주일/b.md", "주일/가.md"]);
+		const res = await f.writer.undoLast();
+		expect(res).toMatchObject({ restored: 2, missing: 0 });
+		expect(f.notes.get("주일/가.md")).toEqual({ doctrine: [] });
+	});
+
+	it("모양이 다른 기록 항목이 섞여 있어도 되돌리기가 멈추지 않는다", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖부활")] } });
+		f.disk.set(
+			HISTORY,
+			JSON.stringify([
+				{ id: 1, label: "깨진 작업", time: 1, items: [{ path: "x.md" }, "글자", null] },
+				{ id: 2, label: "멀쩡한 작업", time: 2, items: [{ path: "a.md", changes: [{ key: "doctrine", before: [], after: [L("🔖부활")] }] }, { path: 3 }] },
+			]),
+		);
+		const last = await f.writer.last();
+		expect(last?.label).toBe("멀쩡한 작업");
+		expect(last?.items).toHaveLength(1);
+		const res = await f.writer.undoLast();
+		expect(res).toMatchObject({ label: "멀쩡한 작업", restored: 1 });
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [] });
+		expect(await f.writer.undoLast()).toBeNull();
+	});
+
+	it("기록 파일이 글자로 깨져 있어도 새 작업은 기록된다", async () => {
+		const f = fake({ "a.md": { doctrine: [] } });
+		f.disk.set(HISTORY, "{ 깨진 글");
+		const res = await f.writer.apply(f.writer.plan(["a.md"], ADD, "부활 더하기"));
+		expect(res.written).toBe(1);
+		expect(f.saved()).toHaveLength(1);
+	});
+});

@@ -21,6 +21,8 @@ export interface ClassifyPreset {
 }
 
 const FIRST_RUN = 20;
+/** 제안 화면에 그리는 줄 수 — 넘는 노트는 한 줄로 줄여 적는다(적용에는 모두 들어간다) */
+const ROW_MAX = 300;
 const EMPTY_CURRENT: CurrentValues = { values: { W: [], O: [], R: [], D: [] }, plain: { W: [], O: [], R: [], D: [] }, tags: [] };
 
 interface Row {
@@ -39,6 +41,13 @@ export class ClassifyModal extends Modal {
 	/** 사람이 표시를 끈 노트 */
 	private unpicked = new Set<string>();
 	private applying = false;
+	/** 지금 선택으로 계산해 둔 줄 — 노트 표시만 바꿀 때는 다시 계산하지 않는다 */
+	private rowsNow: Row[] = [];
+	private footEl: HTMLElement | null = null;
+	/** 받은 제안을 버릴지 묻는 중 */
+	private asking = false;
+	/** 템플릿이 끝나지 않아 도중에 멈춘 까닭 */
+	private halted = "";
 
 	constructor(
 		app: App,
@@ -78,13 +87,26 @@ export class ClassifyModal extends Modal {
 		this.contentEl.empty();
 	}
 
-	/** 제안을 받는 중에 닫으려 하면(Esc · 창 밖 누르기) 닫지 않고 멈춘 뒤 받은 것을 보여 준다 */
+	/**
+	 * 제안을 받는 중에 닫으려 하면(Esc · 창 밖 누르기) 닫지 않고 멈춘 뒤 받은 것을 보여 준다.
+	 * 받은 제안을 보는 중이면 한 번 묻는다 — 템플릿을 다시 돌리면 비용이 또 들 수 있다.
+	 */
 	close(): void {
 		if (this.phase === "running" && !this.force) {
 			this.stopping = true;
 			this.contentEl.querySelector(".a4p-hub-cl-now")?.setText("지금 노트까지만 받고 멈춥니다…");
 			return;
 		}
+		if (this.phase === "review" && !this.preset && !this.force && !this.asking && this.pickedRows().length > 0) {
+			this.asking = true;
+			this.syncFoot();
+			return;
+		}
+		super.close();
+	}
+
+	private closeNow(): void {
+		this.force = true;
 		super.close();
 	}
 
@@ -113,6 +135,7 @@ export class ClassifyModal extends Modal {
 		head.createDiv({ text: total === 1 ? `노트 「${this.files[0].basename}」에 돌립니다.` : `노트 ${total.toLocaleString()}개를 골랐습니다.` });
 
 		let startBtn: HTMLButtonElement | null = null;
+		let countInput: HTMLInputElement | null = null;
 		const label = () => `노트 ${this.limit.toLocaleString()}개 분류 제안 받기`;
 		if (total > 1) {
 			const line = el.createDiv({ cls: "a4p-hub-cl-limit" });
@@ -121,6 +144,7 @@ export class ClassifyModal extends Modal {
 			input.min = "1";
 			input.max = String(total);
 			input.value = String(this.limit);
+			countInput = input;
 			line.createSpan({ cls: "a4p-hub-bulk-note", text: `목록의 앞에서부터 · 모두 ${total.toLocaleString()}개` });
 			input.addEventListener("input", () => {
 				const n = Math.round(Number(input.value));
@@ -137,19 +161,27 @@ export class ClassifyModal extends Modal {
 				cls: "is-warn",
 				text: `이 템플릿은 노트 내용을 밖으로 보냅니다 → ${scan.hosts.join(" · ")}. 요청 비용은 템플릿에 적어 둔 열쇠(API 키)로 청구됩니다. 허브가 보내는 것은 없습니다.`,
 			});
+		} else if (scan.requests) {
+			notes.createEl("li", { cls: "is-warn", text: "이 템플릿에는 밖으로 요청을 보내는 부분이 있지만, 어디로 보내는지는 읽어 내지 못했습니다. 허브가 보내는 것은 없습니다." });
 		} else {
-			notes.createEl("li", { text: "템플릿에서 밖으로 나가는 주소는 찾지 못했습니다." });
+			notes.createEl("li", { text: "템플릿 글에 밖으로 나가는 주소는 보이지 않습니다(글자로 적힌 주소만 살핍니다)." });
 		}
-		if (!scan.writesFrontmatter) notes.createEl("li", { cls: "is-warn", text: "템플릿에서 속성을 쓰는 부분(processFrontMatter)을 찾지 못했습니다 — 제안이 나오지 않을 수 있습니다." });
+		if (scan.external) notes.createEl("li", { cls: "is-warn", text: "이 템플릿은 다른 스크립트 · 템플릿을 불러 씁니다 — 그 안에서 하는 일은 살펴보지 못했습니다." });
+		if (!scan.writesFrontmatter) notes.createEl("li", { cls: "is-warn", text: "템플릿에서 속성을 쓰는 부분을 찾지 못했습니다 — 제안이 나오지 않을 수 있습니다." });
 		if (scan.otherWrites) notes.createEl("li", { cls: "is-warn", text: "이 템플릿에는 속성 말고 노트 · 파일을 직접 고치는 부분이 있습니다. 그런 쓰기는 허브가 미리 보여 주거나 되돌릴 수 없습니다." });
 		if (scan.prompts) notes.createEl("li", { cls: "is-warn", text: "이 템플릿은 실행 중에 물어보는 창을 띄웁니다 — 노트마다 답해야 합니다." });
+		notes.createEl("li", { text: "템플릿은 볼트 안에서 무엇이든 할 수 있는 코드입니다. 위 내용은 템플릿 글을 훑어본 어림이니, 직접 만들었거나 믿을 수 있는 템플릿만 실행하세요." });
 
 		const foot = el.createDiv({ cls: "a4p-hub-bulk-foot" });
 		foot.createEl("button", { text: "닫기" }).addEventListener("click", () => this.close());
 		startBtn = foot.createEl("button", { cls: "mod-cta", text: label() });
 		startBtn.addEventListener("click", () => void this.start());
-		const btn = startBtn;
-		window.setTimeout(() => btn.focus(), 0);
+		// 여러 노트면 실행 단추에 포커스를 두지 않는다 — Enter 한 번에 여러 건의 요청(비용)이 나가지 않게
+		const first: HTMLElement = countInput ?? startBtn;
+		window.setTimeout(() => {
+			first.focus();
+			countInput?.select();
+		}, 0);
 	}
 
 	// ── ② 제안 받기 ───────────────────────────────────────
@@ -179,6 +211,11 @@ export class ClassifyModal extends Modal {
 			now.setText(targets[i].basename);
 			const res = await this.plugin.runner.run(targets[i], template);
 			this.results.push(res);
+			if (res.timedOut) {
+				// 끝나지 않은 템플릿 위에 다음 노트를 돌리지 않는다
+				this.halted = `「${targets[i].basename}」에서 템플릿이 끝나지 않아 여기서 멈췄습니다 — 남은 노트 ${(targets.length - i - 1).toLocaleString()}개는 돌리지 않았습니다.`;
+				break;
+			}
 			count.setText(`분류 제안을 받는 중… ${i + 1} / ${targets.length}`);
 			bar.style.width = `${Math.round(((i + 1) / targets.length) * 100)}%`;
 		}
@@ -213,12 +250,17 @@ export class ClassifyModal extends Modal {
 		return describeChange(key, v, this.plugin.settings.props);
 	}
 
+	private pickedRows(): Row[] {
+		return this.rowsNow.filter((r) => r.changes.length > 0 && !this.unpicked.has(r.result.file.path));
+	}
+
 	private renderReview(): void {
 		const el = this.contentEl;
+		// 선택을 바꿔 다시 그릴 때 보던 자리를 지킨다
+		const scroll = el.querySelector<HTMLElement>(".a4p-hub-bulk-list")?.scrollTop ?? 0;
 		el.empty();
-		const rows = this.rows();
+		const rows = (this.rowsNow = this.rows());
 		const changed = rows.filter((r) => r.changes.length > 0);
-		const picked = changed.filter((r) => !this.unpicked.has(r.result.file.path));
 		const failed = rows.filter((r) => !r.result.proposal).length;
 		const dropped = rows.reduce((n, r) => n + (r.built?.dropped.length ?? 0), 0);
 
@@ -231,7 +273,18 @@ export class ClassifyModal extends Modal {
 		if (failed > 0) parts.push(`제안을 못 받은 노트 ${failed.toLocaleString()}개`);
 		if (dropped > 0) parts.push(`PKM 폴더에 없는 값 ${dropped.toLocaleString()}개는 뺌`);
 		head.createDiv({ text: parts.join(" · ") });
+		if (this.halted) head.createDiv({ cls: "a4p-hub-cl-msg is-warn", text: `⚠ ${this.halted}` });
 		head.createDiv({ cls: "a4p-hub-bulk-note", text: "아직 쓰지 않았습니다. 속성(머리말)만 고치고 본문은 그대로이며, 적용한 뒤 「되돌리기」로 돌릴 수 있습니다." });
+
+		// 실행하는 동안 숨겨 둔 알림 — 템플릿 것과 다른 곳에서 뜬 것이 섞여 있어 모두 볼 수 있게 한다
+		const notices: string[] = [];
+		for (const r of rows) for (const n of r.result.notices) if (!notices.includes(n)) notices.push(n);
+		if (notices.length > 0) {
+			const box = head.createEl("details", { cls: "a4p-hub-cl-notices" });
+			box.createEl("summary", { text: `실행하는 동안 뜬 알림 ${notices.length.toLocaleString()}가지 보기` });
+			box.createDiv({ cls: "a4p-hub-bulk-note", text: "제안을 받는 동안에는 알림을 화면에 띄우지 않고 여기에 모았습니다. 템플릿이 아닌 다른 곳에서 뜬 알림도 섞여 있을 수 있습니다." });
+			for (const n of notices.slice(0, 60)) box.createDiv({ cls: "a4p-hub-cl-msg", text: n });
+		}
 
 		// 무엇을 적용할지
 		const opts = el.createDiv({ cls: "a4p-hub-cl-opts" });
@@ -274,12 +327,47 @@ export class ClassifyModal extends Modal {
 			this.options.overwriteRoute,
 			(v) => (this.options.overwriteRoute = v),
 		);
+		check(
+			"태그도 바꾸기",
+			"끄면 이미 있는 태그는 두고 없는 태그만 덧붙입니다 — 직접 붙인 태그가 빠지지 않게 합니다. 켜면 태그를 통째로 바꿉니다",
+			this.options.replaceTags,
+			(v) => (this.options.replaceTags = v),
+		);
 
 		const list = el.createDiv({ cls: "a4p-hub-bulk-list" });
-		for (const row of rows) this.renderRow(list, row);
+		for (const row of rows.slice(0, ROW_MAX)) this.renderRow(list, row);
+		if (rows.length > ROW_MAX) {
+			const rest = rows.slice(ROW_MAX);
+			const restChanged = rest.filter((r) => r.changes.length > 0).length;
+			list.createDiv({
+				cls: "a4p-hub-bulk-more",
+				text: `… 그 밖에 ${rest.length.toLocaleString()}개(바뀔 노트 ${restChanged.toLocaleString()}개) — 화면에는 다 그리지 않았지만 적용에는 모두 들어갑니다`,
+			});
+		}
+		list.scrollTop = scroll;
 
-		const foot = el.createDiv({ cls: "a4p-hub-bulk-foot" });
-		foot.createEl("button", { text: picked.length > 0 ? "닫기 (쓰지 않음)" : "닫기" }).addEventListener("click", () => this.close());
+		this.footEl = el.createDiv({ cls: "a4p-hub-bulk-foot" });
+		this.syncFoot();
+	}
+
+	/** 아래 단추 줄 — 노트 표시를 바꿀 때는 이 줄만 다시 그린다(목록이 맨 위로 튀지 않게) */
+	private syncFoot(): void {
+		const foot = this.footEl;
+		if (!foot) return;
+		foot.empty();
+		const picked = this.pickedRows();
+		if (this.asking) {
+			foot.createSpan({ cls: "a4p-hub-cl-ask", text: `받은 제안 ${picked.length.toLocaleString()}개를 쓰지 않고 닫을까요? 다시 받으려면 템플릿을 또 돌려야 합니다.` });
+			const stay = foot.createEl("button", { cls: "mod-cta", text: "계속 보기" });
+			stay.addEventListener("click", () => {
+				this.asking = false;
+				this.syncFoot();
+			});
+			foot.createEl("button", { text: "쓰지 않고 닫기" }).addEventListener("click", () => this.closeNow());
+			window.setTimeout(() => stay.focus(), 0);
+			return;
+		}
+		foot.createEl("button", { text: picked.length > 0 ? "닫기 (쓰지 않음)" : "닫기" }).addEventListener("click", () => this.closeNow());
 		if (picked.length > 0) {
 			const apply = foot.createEl("button", { cls: "mod-cta", text: `노트 ${picked.length.toLocaleString()}개에 적용` });
 			apply.addEventListener("click", () => void this.apply(picked));
@@ -298,7 +386,9 @@ export class ClassifyModal extends Modal {
 			cb.addEventListener("change", () => {
 				if (cb.checked) this.unpicked.delete(path);
 				else this.unpicked.add(path);
-				this.renderReview();
+				el.toggleClass("is-off", !cb.checked);
+				this.asking = false;
+				this.syncFoot();
 			});
 		}
 		nameLine.createSpan({ text: result.file.basename });
@@ -339,7 +429,7 @@ export class ClassifyModal extends Modal {
 			? `값 입히기 — 노트 ${items.length.toLocaleString()}개 ← 「${this.preset.note.basename}」`
 			: `템플릿 분류 — 노트 ${items.length.toLocaleString()}개`;
 		const plan = this.plugin.writer.planEach(items, label);
-		this.close();
+		this.closeNow();
 		const res = await this.plugin.writer.apply(plan);
 		const parts = [this.preset ? `노트 ${res.written.toLocaleString()}개에 값을 입혔습니다` : `노트 ${res.written.toLocaleString()}개를 분류했습니다`];
 		if (res.failed.length > 0) parts.push(`${res.failed.length}개는 쓰지 못했습니다`);

@@ -1,7 +1,7 @@
 {
   "id": "a4p-word-hub",
   "name": "A4P WORD 허브",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minAppVersion": "1.5.0",
   "description": "PKM 폴더의 WORD 값(World·Outcome·Route·D)을 중심으로 볼트의 노트를 조합해 찾고, 그 자리에서 값을 고칩니다.",
   "author": "abadcsh",

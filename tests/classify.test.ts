@@ -194,8 +194,53 @@ describe("템플릿 살펴보기", () => {
 			'await tp.obsidian.requestUrl({ url: "https://api.openai.com/v1/other" });',
 			"await tp.app.fileManager.processFrontMatter(file, (fm) => { fm.world = []; });",
 		].join("\n");
-		expect(scanTemplate(text)).toEqual({ hosts: ["api.openai.com"], prompts: false, writesFrontmatter: true, otherWrites: false });
+		expect(scanTemplate(text)).toEqual({ hosts: ["api.openai.com"], prompts: false, writesFrontmatter: true, otherWrites: false, requests: true, external: false });
 		const other = scanTemplate('const a = await tp.system.suggester(["a"], ["a"]); await app.vault.modify(file, "x");');
-		expect(other).toEqual({ hosts: [], prompts: true, writesFrontmatter: false, otherWrites: true });
+		expect(other).toEqual({ hosts: [], prompts: true, writesFrontmatter: false, otherWrites: true, requests: false, external: false });
+	});
+
+	it("주소를 글자로 적지 않은 요청 · 불러 쓰는 스크립트 · 볼트 밖 쓰기도 알아본다", () => {
+		// 주소를 조립하면 hosts에는 안 잡힌다 — 그래도 「요청이 있다」는 알려야 한다
+		const built = scanTemplate('const u = "api." + name + ".com"; await requestUrl({ url: "ht" + "tps://" + u });');
+		expect(built.hosts).toEqual([]);
+		expect(built.requests).toBe(true);
+		expect(scanTemplate("const r = await fetch(endpoint);").requests).toBe(true);
+		expect(scanTemplate("<%* await tp.user.classify(tp) %>").external).toBe(true);
+		expect(scanTemplate('<% tp.file.include("[[다른 템플릿]]") %>').external).toBe(true);
+		expect(scanTemplate('await app.vault.adapter.write("a.md", "x");').otherWrites).toBe(true);
+		expect(scanTemplate('await app.vault.adapter.remove("a.md");').otherWrites).toBe(true);
+		const plain = scanTemplate("<% tp.file.title %>");
+		expect(plain).toEqual({ hosts: [], prompts: false, writesFrontmatter: false, otherWrites: false, requests: false, external: false });
+	});
+});
+
+describe("분류할 때 태그", () => {
+	const proposal = () => readProposal({ tags: ["기존"] }, { tags: ["산상수훈", "청년사역"] }, DEFAULT_PROPS);
+
+	it("기본은 덧붙이기 — 「제안으로 바꾸기」여도 사람이 붙인 태그는 남는다", () => {
+		const fm: Frontmatter = { tags: ["기존"] };
+		const built = buildClassifyOps(proposal(), current(fm), defaultClassifyOptions(), resolve);
+		expect(built.ops).toEqual([
+			{ kind: "tagAdd", value: "산상수훈" },
+			{ kind: "tagAdd", value: "청년사역" },
+		]);
+		for (const op of built.ops) applyOp(fm, op, DEFAULT_PROPS, ctx);
+		expect(fm.tags).toEqual(["기존", "산상수훈", "청년사역"]);
+	});
+
+	it("「태그도 바꾸기」를 켜면 통째로 바꾼다 · 태그가 없던 노트는 어느 쪽이든 채운다", () => {
+		const opt = defaultClassifyOptions();
+		opt.replaceTags = true;
+		expect(buildClassifyOps(proposal(), current({ tags: ["기존"] }), opt, resolve).ops).toEqual([{ kind: "tags", values: ["산상수훈", "청년사역"] }]);
+		expect(buildClassifyOps(proposal(), current({}), defaultClassifyOptions(), resolve).ops).toEqual([{ kind: "tags", values: ["산상수훈", "청년사역"] }]);
+	});
+
+	it("「그대로 두기」는 「태그도 바꾸기」를 켜도 건드리지 않는다", () => {
+		const opt = defaultClassifyOptions();
+		opt.existing = "keep";
+		opt.replaceTags = true;
+		const built = buildClassifyOps(proposal(), current({ tags: ["기존"] }), opt, resolve);
+		expect(built.ops).toEqual([]);
+		expect(built.kept).toEqual(["tags"]);
 	});
 });

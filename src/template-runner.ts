@@ -42,6 +42,8 @@ export interface RunResult {
 	error: string | null;
 	/** 템플릿이 노트를 직접 고쳤다 — 허브가 받지 못한 쓰기 */
 	wroteDirectly: boolean;
+	/** 템플릿이 제때 끝나지 않았다 — 끝날 때까지 다음 노트를 돌리면 안 된다 */
+	timedOut?: boolean;
 }
 
 function readFrontmatter(content: string): Frontmatter {
@@ -144,6 +146,9 @@ export class TemplateRunner {
 			return result;
 		}
 		this.running = true;
+		// 템플릿이 제때 안 끝나면 끝날 때까지 「실행 중」으로 둔다 — Templater는 실행 대상을 한 곳에 들고 있어,
+		// 겹쳐 돌리면 늦게 끝난 템플릿의 tp.file.* 이 다음 노트를 가리킨다
+		let release = true;
 		const collected = this.collectNotices();
 		try {
 			await this.plugin.writer.saveIfOpen(file);
@@ -176,6 +181,11 @@ export class TemplateRunner {
 			window.clearTimeout(timer);
 			if (!settled) {
 				result.error = `템플릿이 ${Math.round(TIMEOUT_MS / 1000)}초 안에 끝나지 않았습니다.`;
+				result.timedOut = true;
+				release = false;
+				void work.finally(() => {
+					this.running = false;
+				});
 				return result;
 			}
 			if (tap.calls > 0) result.proposal = readProposal(tap.base, tap.work, this.plugin.settings.props);
@@ -188,7 +198,7 @@ export class TemplateRunner {
 			await new Promise<void>((r) => window.setTimeout(r, 30));
 			collected.stop();
 			result.notices = collected.notices;
-			this.running = false;
+			if (release) this.running = false;
 		}
 		return result;
 	}

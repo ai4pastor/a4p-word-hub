@@ -78,12 +78,14 @@ export interface ClassifyOptions {
 	existing: ExistingMode;
 	/** Route에 값이 있어도 제안으로 바꾼다(끄면 비어 있을 때만 채운다) */
 	overwriteRoute: boolean;
+	/** 태그가 이미 있어도 제안으로 통째 바꾼다(끄면 있는 태그는 두고 덧붙인다 — 사람이 붙인 태그가 빠지지 않게) */
+	replaceTags: boolean;
 }
 
 export type ExistingMode = "replace" | "append" | "keep";
 
 export function defaultClassifyOptions(): ClassifyOptions {
-	return { use: { W: true, O: true, R: true, D: true, tags: true }, existing: "replace", overwriteRoute: false };
+	return { use: { W: true, O: true, R: true, D: true, tags: true }, existing: "replace", overwriteRoute: false, replaceTags: false };
 }
 
 /** 지금 노트의 값(색인 기록에서) */
@@ -108,6 +110,7 @@ export interface BuiltOps {
  * - PKM 폴더에 없는 값은 쓰지 않는다(dropped로 알린다).
  * - 제안이 빈 칸은 건드리지 않는다 — 분류가 값을 지우는 일은 없다.
  * - Route는 따로 켜지 않는 한 비어 있을 때만 채운다(분류 템플릿은 늘 「입력」을 적는다).
+ * - 태그는 따로 켜지 않는 한 있는 태그에 덧붙인다(통째로 바꾸지 않는다).
  */
 export function buildClassifyOps(
 	proposal: Proposal,
@@ -144,7 +147,8 @@ export function buildClassifyOps(
 	if (options.use.tags && proposal.touched.includes("tags")) {
 		if (proposal.tags.length === 0) empty.push("tags");
 		else if (current.tags.length > 0 && options.existing === "keep") kept.push("tags");
-		else if (current.tags.length > 0 && options.existing === "append") for (const value of proposal.tags) ops.push({ kind: "tagAdd", value });
+		// 태그는 따로 켜지 않는 한 덧붙인다 — 「바꾸기」가 사람이 붙인 태그까지 지우지 않게
+		else if (current.tags.length > 0 && (options.existing === "append" || !options.replaceTags)) for (const value of proposal.tags) ops.push({ kind: "tagAdd", value });
 		else ops.push({ kind: "tags", values: proposal.tags.slice() });
 	}
 	return { ops, dropped, kept, empty };
@@ -161,9 +165,16 @@ export interface TemplateScan {
 	writesFrontmatter: boolean;
 	/** 속성 말고 노트 · 파일을 직접 고칠 수 있는 부분이 있다 */
 	otherWrites: boolean;
+	/** 밖으로 요청을 보내는 코드가 있다(주소를 글자로 적지 않았어도) */
+	requests: boolean;
+	/** 다른 스크립트 · 템플릿을 불러 쓴다 — 그 안은 살펴보지 못한다 */
+	external: boolean;
 }
 
-/** 템플릿 글자만 보고 어림한다 — 실행하지 않는다 */
+/**
+ * 템플릿 글자만 보고 어림한다 — 실행하지 않는다.
+ * 어림일 뿐 보증이 아니다: 조립한 주소 · 불러 쓰는 스크립트 안은 보지 못한다. 그래서 화면에서도 「없다」고 단정하지 않는다.
+ */
 export function scanTemplate(text: string): TemplateScan {
 	const hosts: string[] = [];
 	const re = /https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi;
@@ -176,6 +187,11 @@ export function scanTemplate(text: string): TemplateScan {
 		hosts,
 		prompts: /tp\.system\.(prompt|suggester|multi_suggester)\s*\(/.test(text),
 		writesFrontmatter: /processFrontMatter\s*\(/.test(text),
-		otherWrites: /vault\.(modify|process|append|create|delete|trash|rename)\s*\(|tp\.file\.(move|rename|create_new)\s*\(|fileManager\.(renameFile|trashFile)\s*\(/.test(text),
+		otherWrites:
+			/vault\.(modify|modifyBinary|process|append|create|createFolder|copy|delete|trash|rename)\s*\(|adapter\.(write|writeBinary|append|remove|rmdir|rename|copy|mkdir|trashSystem|trashLocal)\s*\(|tp\.file\.(move|rename|create_new)\s*\(|fileManager\.(renameFile|trashFile)\s*\(/.test(
+				text,
+			),
+		requests: /\b(requestUrl|request|fetch)\s*\(|XMLHttpRequest|WebSocket|tp\.web\./.test(text),
+		external: /tp\.user\.|tp\.file\.include\s*\(|\brequire\s*\(/.test(text),
 	};
 }

@@ -12,6 +12,7 @@ import { Frontmatter } from "./values";
  * - 받는 중인 노트가 없으면 끼운 함수를 걷어 낸다. 그새 다른 플러그인이 위에 덧씌웠으면 걷지 않고
  *   지나가기만 하는 함수로 남긴다(남의 함수를 지우지 않는다).
  * - 템플릿이 늦게 끝나도(시간 넘김) 그 노트의 받기는 템플릿이 끝날 때까지 열어 둔다 — 늦은 쓰기가 노트에 닿지 않게.
+ *   플러그인이 꺼질 때도 같다: 아직 도는 템플릿이 있으면 받기를 남겨 두고, 템플릿이 끝나면(close) 스스로 걷힌다.
  */
 
 const OWN = Symbol("a4p-word-hub-own-write");
@@ -68,10 +69,12 @@ export class FrontTap {
 		if (this.taps.size === 0) this.uninstall();
 	}
 
-	/** 플러그인이 꺼질 때 — 받던 것을 모두 놓는다 */
+	/**
+	 * 플러그인이 꺼질 때. 받는 노트가 없으면 끼운 함수를 걷는다.
+	 * 아직 도는 템플릿이 있으면 그대로 둔다 — 여기서 놓으면 늦게 온 쓰기가 미리보기 없이 노트에 닿는다.
+	 */
 	dispose(): void {
-		this.taps.clear();
-		this.uninstall();
+		if (this.taps.size === 0) this.uninstall();
 	}
 
 	private get holder(): Record<string, unknown> {

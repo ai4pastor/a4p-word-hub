@@ -324,7 +324,9 @@ export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisI
 function passesAxis(rec: NoteRecord, axis: AxisId, c: CompiledAxis): boolean {
 	if (!c.active) return true;
 	const vals = rec.values[axis];
-	const isEmpty = vals.length === 0 && rec.plain[axis].length === 0;
+	// 「값 없음」 = 링크로 적힌 값이 없음. 글자로만 적힌 노트도 여기에 든다 —
+	// 왼쪽 숫자 · 교차표 · 흐름의 「값 없음」 칸이 모두 같은 기준이어야 누른 숫자와 나온 노트 수가 맞는다
+	const isEmpty = vals.length === 0;
 	if (c.excludeEmpty && isEmpty) return false;
 	if (c.exclude.size > 0) for (const v of vals) if (c.exclude.has(v)) return false;
 	if (c.alts.length === 0 && !c.wantEmpty) return true;
@@ -375,6 +377,19 @@ export function matches(rec: NoteRecord, c: CompiledFilter): boolean {
 	return true;
 }
 
+/**
+ * 그 축의 「빼고 보기」에 걸려 떨어진 노트인가.
+ * 그런 노트는 그 축에서 값을 더 골라도 나오지 않으므로, 값 옆 숫자(누르면 나올 노트 수)에 세면 안 된다.
+ */
+function excludedBy(rec: NoteRecord, c: CompiledFilter, dim: Dim): boolean {
+	if (dim === "tags" || dim === "folder" || dim === "year") return false;
+	const a = c.axes[dim];
+	const vals = rec.values[dim];
+	if (a.excludeEmpty && vals.length === 0) return true;
+	if (a.exclude.size > 0) for (const v of vals) if (a.exclude.has(v)) return true;
+	return false;
+}
+
 function dimMode(c: CompiledFilter, dim: Dim): MatchMode {
 	if (dim === "tags") return "all";
 	if (dim === "folder" || dim === "year") return "any";
@@ -422,7 +437,7 @@ function countDim(rec: NoteRecord, c: CompiledFilter, dim: Dim, facets: Facets):
 			return;
 		default: {
 			const vals = rec.values[dim];
-			if (vals.length === 0 && rec.plain[dim].length === 0) {
+			if (vals.length === 0) {
 				bump(facets.axes[dim], EMPTY);
 				return;
 			}
@@ -467,7 +482,7 @@ export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 18)
 			hits.push(rec);
 			for (const dim of DIMS) countDim(rec, c, dim, facets);
 			for (const axis of AXES) for (const v of rec.values[axis]) bump(coMaps[axis], v);
-		} else if (fails === 1 && failed && dimMode(c, failed) === "any") {
+		} else if (fails === 1 && failed && dimMode(c, failed) === "any" && !excludedBy(rec, c, failed)) {
 			countDim(rec, c, failed, facets);
 		}
 	}

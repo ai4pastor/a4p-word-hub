@@ -7,8 +7,9 @@ import type { HubHost, HubSession, HubUI } from "./hub-ui";
 import { ListPicker } from "./picker";
 import { cloneFilter, emptyFilter, FilterState, SCOPE_FILES_MAX } from "./query";
 import { isUnder, nfc } from "./text";
+import { AxisId } from "./types";
 import { HubSettingTab } from "./settings";
-import { HubSettings, normalizeSettings } from "./settings-data";
+import { HubSettings, normalizeSettings, renameInSettings } from "./settings-data";
 import { HubStore } from "./store";
 import { TemplateRunner } from "./template-runner";
 import { HubWriter } from "./writer";
@@ -71,6 +72,8 @@ export default class WordHubPlugin extends Plugin {
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
+			// 색인(store)보다 먼저 건다 — 색인이 새 경로를 읽을 때 설정이 이미 따라와 있어야 값 노트를 값 노트로 본다
+			this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.onVaultRename(file, oldPath)));
 			this.store.register(this);
 			// 예전 판(0.3까지)이 남긴 허브 탭은 걷어 낸다 — 이제 큰 창 하나로만 연다
 			this.app.workspace.detachLeavesOfType(OLD_HUB_VIEW);
@@ -89,6 +92,36 @@ export default class WordHubPlugin extends Plugin {
 			void this.writeSettings();
 		}
 		this.store?.dispose();
+	}
+
+	/** 폴더 · 노트의 이름이 바뀌거나 옮겨지면 설정에 적힌 경로와 되돌리기 기록의 경로도 따라 바꾼다 */
+	private onVaultRename(file: TAbstractFile, oldPath: string): void {
+		const changed = renameInSettings(this.settings, oldPath, file.path, file instanceof TFolder);
+		this.writer.onRename(nfc(oldPath), nfc(file.path));
+		if (changed) void this.writeSettings();
+	}
+
+	/**
+	 * 다른 기기 · 동기화가 data.json을 바꿨을 때 — 폴더 · 속성 이름 같은 설정을 새로 읽는다.
+	 * 안 읽으면 이 기기가 조건을 저장하는 김에 옛 설정으로 덮어쓴다. 보던 화면(조건 · 정렬 · 펼침)은 이 기기 것을 지킨다.
+	 *
+	 * 옵시디언은 허브 자신이 저장한 것도 이 신호로 알려 올 때가 있다 — 설정 내용이 같으면 아무것도 하지 않는다
+	 * (안 그러면 조건을 바꿀 때마다 화면을 한 번 더 그린다).
+	 */
+	async onExternalSettingsChange(): Promise<void> {
+		const next = normalizeSettings(await this.loadData());
+		const config = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dName, s.rules, s.lockValues, s.classifyTemplate, s.savedViews]);
+		const index = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props]);
+		const before = this.settings;
+		if (config(before) === config(next)) return;
+		const reindex = index(before) !== index(next);
+		// 보던 화면은 이 기기 것 그대로 — 다음 저장 때 session에서 다시 적힌다
+		next.lastFilter = before.lastFilter;
+		next.sort = before.sort;
+		next.ui = before.ui;
+		this.settings = next;
+		if (reindex) this.store.invalidate();
+		this.refreshViews();
 	}
 
 	notice(text: string): void {
@@ -115,6 +148,25 @@ export default class WordHubPlugin extends Plugin {
 		this.session.last = null;
 		this.saveSessionSoon();
 		for (const ui of this.uis) ui.reload();
+	}
+
+	/** 값 이름이 바뀌었을 때 — 지금 조건 · 마지막 조건 · 저장한 보기에 든 옛 이름을 새 이름으로 */
+	renameInFilters(axis: AxisId, from: string, to: string): void {
+		const swap = (list: string[]): string[] => Array.from(new Set(list.map((v) => (v === from ? to : v))));
+		const fix = (f: FilterState | null): boolean => {
+			if (!f) return false;
+			const a = f.axes[axis];
+			if (!a.include.includes(from) && !a.exclude.includes(from)) return false;
+			a.include = swap(a.include);
+			a.exclude = swap(a.exclude);
+			return true;
+		};
+		let changed = fix(this.session.filter);
+		if (fix(this.settings.lastFilter)) changed = true;
+		for (const view of this.settings.savedViews) if (fix(view.filter)) changed = true;
+		if (!changed) return;
+		this.saveSessionSoon();
+		this.refreshViews();
 	}
 
 	/** 지금 연 노트와 같은 영역에서, 같은 주제를 하나라도 가진 노트를 모은다 */

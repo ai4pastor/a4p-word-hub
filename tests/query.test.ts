@@ -311,3 +311,45 @@ describe("묶음(탐색기에서 고른 폴더 · 노트)", () => {
 		expect(normalizeFilter({ scope: { label: "x", folders: [], files: [] } }).scope).toBeNull();
 	});
 });
+
+describe("값 옆 숫자 = 누르면 나올 노트 수", () => {
+	it("「또는」 축에서 빼고 보는 값 때문에 떨어진 노트는 세지 않는다", () => {
+		const a = note("둘 다", { doctrine: [L("🔖십자가"), L("🔖부활")] });
+		const b = note("부활만", { doctrine: [L("🔖부활")] });
+		const f = emptyFilter();
+		f.axes.D.mode = "any";
+		toggleExclude(f, "D", "🔖십자가");
+		const r = runQuery([a, b], compileFilter(f, tax));
+		expect(r.hits.map((h) => h.name)).toEqual(["부활만"]);
+		// 「둘 다」는 십자가를 가져 빠졌다 — 부활을 눌러도 나오지 않으니 부활 옆 숫자는 1
+		expect(r.facets.axes.D.get("🔖부활")).toBe(1);
+		toggleInclude(f, "D", "🔖부활");
+		expect(runQuery([a, b], compileFilter(f, tax)).hits).toHaveLength(1);
+	});
+
+	it("「또는」 축에서 고른 값이 달라 떨어진 노트는 센다(눌러 더하면 나온다)", () => {
+		const a = note("십자가", { doctrine: [L("🔖십자가")] });
+		const b = note("부활", { doctrine: [L("🔖부활")] });
+		const f = emptyFilter();
+		f.axes.D.mode = "any";
+		toggleInclude(f, "D", "🔖십자가");
+		const r = runQuery([a, b], compileFilter(f, tax));
+		expect(r.hits).toHaveLength(1);
+		expect(r.facets.axes.D.get("🔖부활")).toBe(1);
+	});
+
+	it("「값 없음」은 왼쪽 숫자 · 교차표 · 조건이 같은 기준 — 글자로만 적힌 노트도 든다", () => {
+		const plain = note("글자 단계", { outcome: [L("🏷️ 설교")], route: "완료" });
+		const none = note("단계 없음", { outcome: [L("🏷️ 설교")] });
+		const linked = note("링크 단계", { outcome: [L("🏷️ 설교")], route: L("📝완료") });
+		const all = [plain, none, linked];
+		const base = runQuery(all, compileFilter(emptyFilter(), tax));
+		const cross = crossTab(all, "O", "R", tax);
+		const f = emptyFilter();
+		toggleInclude(f, "R", EMPTY);
+		const picked = runQuery(all, compileFilter(f, tax)).hits;
+		expect(base.facets.axes.R.get(EMPTY)).toBe(2);
+		expect(cross.cells.get(crossKey("🏷️ 설교", EMPTY))).toBe(2);
+		expect(picked.map((h) => h.name).sort()).toEqual(["글자 단계", "단계 없음"]);
+	});
+});

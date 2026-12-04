@@ -60,7 +60,14 @@ export function displayValue(value: string): string {
  * 숫자 사이의 밑줄(「롬10_9」 · 「2024_01」)은 한 덩어리라 그대로 둔다.
  */
 export function displayTitle(title: string): string {
-	return title.replace(/(?<!\d)_+|_+(?!\d)/g, " · ").replace(/^ · | · $/g, "").trim() || title;
+	// 정규식 뒤보기(look-behind)는 쓰지 않는다 — iOS 16.4 아래에서는 뒤보기가 든 파일 전체가 읽히지 않아 플러그인이 켜지지 않는다
+	const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= "0" && ch <= "9";
+	return (
+		title
+			.replace(/_+/g, (run: string, at: number) => (isDigit(title[at - 1]) && isDigit(title[at + run.length]) ? run : " · "))
+			.replace(/^ · | · $/g, "")
+			.trim() || title
+	);
 }
 
 const KO = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });

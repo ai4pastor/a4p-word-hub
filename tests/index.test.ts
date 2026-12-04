@@ -128,3 +128,25 @@ describe("색인", () => {
 		expect(dominantAxis(undefined)).toBeNull();
 	});
 });
+
+describe("폰에서도 켜지는 코드", () => {
+	it("정규식 뒤보기를 쓰지 않는다 — iOS 16.4 아래에서는 뒤보기가 든 파일 전체가 읽히지 않는다", async () => {
+		const fs = await import("node:fs");
+		const path = await import("node:path");
+		const dir = path.resolve(__dirname, "../src");
+		const found: string[] = [];
+		for (const name of fs.readdirSync(dir)) {
+			if (!name.endsWith(".ts")) continue;
+			const text = fs.readFileSync(path.join(dir, name), "utf8");
+			if (/\(\?<[!=]/.test(text)) found.push(name);
+		}
+		expect(found).toEqual([]);
+	});
+
+	it("숫자 사이 밑줄은 그대로, 낱말을 잇는 밑줄만 가운뎃점으로", () => {
+		expect(displayTitle("청_사도신경 강해14_롬10_9-10")).toBe("청 · 사도신경 강해14 · 롬10_9-10");
+		expect(displayTitle("2024_01 계획")).toBe("2024_01 계획");
+		expect(displayTitle("_앞뒤_")).toBe("앞뒤");
+		expect(dateFromName("회의록12026-03-01")).toBeNull();
+	});
+});

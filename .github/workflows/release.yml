@@ -36,6 +36,11 @@ jobs:
           test -f manifest.json
           test -f styles.css
 
+      - name: Verify main.js loads on older iOS
+        run: |
+          # 정규식 뒤보기가 들어가면 iOS 16.4 아래에서 플러그인이 켜지지 않는다
+          if grep -q -E '\(\?<[!=]' main.js; then echo "main.js에 정규식 뒤보기가 있습니다"; exit 1; fi
+
       - name: Verify tag matches manifest version
         env:
           TAG: ${{ github.ref_name }}

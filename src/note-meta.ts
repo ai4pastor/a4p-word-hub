@@ -28,7 +28,8 @@ export function dateFromName(name: string): NameDate | null {
 	if (m && valid(2000 + +m[1], +m[2], +m[3])) return { date: iso(2000 + +m[1], +m[2], +m[3]), rest: name.slice(m[0].length) };
 	m = name.match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/);
 	if (m && valid(+m[1], +m[2], +m[3])) return { date: iso(+m[1], +m[2], +m[3]), rest: name };
-	m = name.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/);
+	// 뒤보기(look-behind) 대신 「맨 앞이거나 숫자가 아닌 글자 뒤」로 적는다(iOS 16.4 아래는 뒤보기를 읽지 못한다)
+	m = name.match(/(?:^|\D)(\d{4})-(\d{2})-(\d{2})(?!\d)/);
 	if (m && valid(+m[1], +m[2], +m[3])) return { date: iso(+m[1], +m[2], +m[3]), rest: name };
 	return null;
 }

@@ -1,6 +1,6 @@
 import { AxisId, AxisRule, AXES, DEFAULT_PROPS, DEFAULT_RULES, PropertyNames } from "./types";
 import { FilterState, normalizeFilter, SortKey } from "./query";
-import { normalizeFolder } from "./text";
+import { isUnder, nfc, normalizeFolder } from "./text";
 
 /** 설정 값 — 옵시디언에 기대지 않는다(노드에서 시험). */
 
@@ -133,4 +133,39 @@ export function normalizeSettings(raw: unknown): HubSettings {
 			: [],
 		ui,
 	};
+}
+
+/**
+ * 폴더 · 노트의 이름이 바뀌거나 옮겨졌을 때 — 설정에 적힌 경로(PKM 폴더 · 빼고 볼 폴더 · 분류 템플릿)를 따라 바꾼다.
+ * 안 바꾸면 PKM 폴더 · 빼고 볼 폴더의 보호가 옛 경로에 묶여, 값 노트가 보통 노트처럼 고쳐지고 옮겨질 수 있다.
+ * 바뀐 것이 있으면 true.
+ */
+export function renameInSettings(s: HubSettings, oldPath: string, newPath: string, isFolder: boolean): boolean {
+	const from = nfc(oldPath);
+	const to = nfc(newPath);
+	if (!from || from === to) return false;
+	const moved = (p: string): string => (p === from ? to : isUnder(p, from) ? to + p.slice(from.length) : p);
+	let changed = false;
+	if (isFolder) {
+		const pkm = s.pkmFolder ? moved(s.pkmFolder) : "";
+		if (pkm !== s.pkmFolder) {
+			s.pkmFolder = pkm;
+			changed = true;
+		}
+		const exclude = s.excludeFolders.map(moved);
+		if (exclude.some((p, i) => p !== s.excludeFolders[i])) {
+			s.excludeFolders = Array.from(new Set(exclude));
+			changed = true;
+		}
+	}
+	// 분류 템플릿은 .md를 빼고 적었을 수도 있다
+	if (s.classifyTemplate) {
+		const full = s.classifyTemplate.toLowerCase().endsWith(".md") ? s.classifyTemplate : `${s.classifyTemplate}.md`;
+		const next = moved(full);
+		if (next !== full) {
+			s.classifyTemplate = next;
+			changed = true;
+		}
+	}
+	return changed;
 }

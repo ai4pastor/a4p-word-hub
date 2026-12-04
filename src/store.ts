@@ -32,6 +32,10 @@ export class HubStore extends Events {
 	private taxTimer: number | null = null;
 	private emitTimer: number | null = null;
 	private generation = 0;
+	/** 차례를 기다리는 「다시 만들기」 — 여럿이 겹쳐 불러도 하나로 모은다 */
+	private queued: Promise<void> | null = null;
+	private rebuildTimer: number | null = null;
+	private disposed = false;
 
 	constructor(
 		private app: App,
@@ -65,9 +69,20 @@ export class HubStore extends Events {
 	}
 
 	dispose(): void {
+		this.disposed = true;
 		this.generation++;
 		if (this.taxTimer !== null) window.clearTimeout(this.taxTimer);
 		if (this.emitTimer !== null) window.clearTimeout(this.emitTimer);
+		if (this.rebuildTimer !== null) window.clearTimeout(this.rebuildTimer);
+	}
+
+	/**
+	 * PKM 폴더를 정해 두었는데 그 폴더가 볼트에 없다 — 어느 노트가 값 노트인지 알 수 없는 상태.
+	 * 이때는 고치기 · 분류 · 휴지통을 막는다(값 노트를 보통 노트처럼 다루지 않게).
+	 */
+	pkmMissing(): boolean {
+		const folder = this.settings().pkmFolder;
+		return !!folder && !(this.app.vault.getAbstractFileByPath(folder) instanceof TFolder);
 	}
 
 	get pkmFolder(): string {
@@ -82,10 +97,19 @@ export class HubStore extends Events {
 	}
 
 	/** 설정(PKM 폴더 · 빼고 볼 폴더 · 속성 이름)이 바뀌었거나 「다시 읽기」를 눌렀을 때 */
-	async rebuild(onProgress?: (done: number, total: number) => void): Promise<void> {
-		if (this.building) await this.building.catch(() => undefined);
-		this.state = "idle";
-		await this.ensureReady(onProgress);
+	rebuild(onProgress?: (done: number, total: number) => void): Promise<void> {
+		// 이미 차례를 기다리는 것이 있으면 거기에 합친다. 따로 기다리면 먼저 깬 쪽이 시작한 새 만들기 위에
+		// 나중 쪽이 state를 idle로 덮어써, 그동안 바뀐 노트가 색인에서 빠진다.
+		if (this.queued) return this.queued;
+		const run = (async () => {
+			if (this.building) await this.building.catch(() => undefined);
+			this.queued = null;
+			if (this.disposed) return;
+			this.state = "idle";
+			await this.ensureReady(onProgress);
+		})();
+		this.queued = run;
+		return run;
 	}
 
 	/** 창을 한 번도 안 열었으면 아무 일도 하지 않는다(다음에 열 때 새 설정으로 만든다) */
@@ -226,7 +250,12 @@ export class HubStore extends Events {
 		if (this.state === "building") {
 			// 폴더 이름이 바뀌면 그 아래 경로가 통째로 달라진다 — 끝난 뒤 한 번 더 만든다
 			this.rebuildOnResolved = false;
-			window.setTimeout(() => void this.rebuild(), 0);
+			if (this.rebuildTimer === null) {
+				this.rebuildTimer = window.setTimeout(() => {
+					this.rebuildTimer = null;
+					void this.rebuild();
+				}, 0);
+			}
 			return;
 		}
 		if (this.state !== "ready") return;
