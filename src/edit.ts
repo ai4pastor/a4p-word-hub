@@ -27,7 +27,62 @@ export type EditOp =
 	/** 태그 하나 더하기 — 이미 있으면 그대로 */
 	| { kind: "tagAdd"; value: string }
 	/** 태그 하나 빼기 */
-	| { kind: "tagRemove"; value: string };
+	| { kind: "tagRemove"; value: string }
+	/** 아무 속성에 값 넣기 — 이미 값이 있으면 mode대로(덮어쓰기 · 덧붙이기 · 건너뛰기) */
+	| { kind: "propSet"; key: string; value: PropValue; mode: PropMode }
+	/** 아무 속성 줄 빼기 */
+	| { kind: "propRemove"; key: string };
+
+export type PropValue = string | number | boolean | string[];
+export type PropMode = "overwrite" | "append" | "skip";
+type PropOp = Extract<EditOp, { kind: "propSet" | "propRemove" }>;
+
+function isPropOp(op: EditOp): op is PropOp {
+	return op.kind === "propSet" || op.kind === "propRemove";
+}
+
+/** 값이 없는 것으로 볼 것: 속성 없음 · 빈 칸 · 빈 글 · 빈 목록 */
+function isBlank(v: unknown): boolean {
+	return v === undefined || v === null || v === "" || (Array.isArray(v) && v.filter((x) => x !== null && x !== "").length === 0);
+}
+
+function textList(v: unknown): string[] | null {
+	if (typeof v === "string") return [v];
+	if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as string[];
+	return null;
+}
+
+function applyPropOp(fm: Frontmatter, op: PropOp): boolean {
+	const key = op.key.trim();
+	if (!key) return false;
+	if (op.kind === "propRemove") {
+		if (!(key in fm)) return false;
+		delete fm[key];
+		return true;
+	}
+	const prev = fm[key];
+	const value = Array.isArray(op.value) ? op.value.slice() : op.value;
+	if (isBlank(prev)) {
+		if (key in fm && JSON.stringify(prev ?? null) === JSON.stringify(value)) return false;
+		fm[key] = value;
+		return true;
+	}
+	if (op.mode === "skip") return false;
+	if (op.mode === "overwrite") {
+		if (JSON.stringify(prev) === JSON.stringify(value)) return false;
+		fm[key] = value;
+		return true;
+	}
+	// 덧붙이기 — 글과 글 목록끼리만. 숫자 · 체크 · 다른 모양은 건드리지 않는다
+	const have = textList(prev);
+	const more = textList(value);
+	if (!have || !more) return false;
+	const merged = have.slice();
+	for (const x of more) if (x !== "" && !merged.includes(x)) merged.push(x);
+	if (merged.length === have.length) return false;
+	fm[key] = merged;
+	return true;
+}
 
 type TagOp = Extract<EditOp, { kind: "tags" | "tagAdd" | "tagRemove" }>;
 
@@ -37,6 +92,7 @@ function isTagOp(op: EditOp): op is TagOp {
 
 /** 그 고치기가 건드리는 속성 이름 */
 export function opKey(op: EditOp, props: PropertyNames): string {
+	if (isPropOp(op)) return op.key.trim();
 	return isTagOp(op) ? props.tags : props[op.axis];
 }
 
@@ -143,6 +199,7 @@ function writeAxis(fm: Frontmatter, key: string, next: string[], single: boolean
 /** 값 하나를 고친다. 바뀌었으면 true */
 export function applyOp(fm: Frontmatter, op: EditOp, props: PropertyNames, ctx: EditContext): boolean {
 	if (isTagOp(op)) return applyTagOp(fm, props.tags, op);
+	if (isPropOp(op)) return applyPropOp(fm, op);
 	const key = props[op.axis];
 	if (!key) return false;
 	const single = ctx.single[op.axis];
@@ -250,6 +307,27 @@ export function revertChange(fm: Frontmatter, change: KeyChange): boolean {
 export function describeProp(v: unknown): string {
 	const list = readRawValues({ v } as Frontmatter, "v").map((raw) => (parseValue(raw).isLink ? rawKey(raw) : `「${rawKey(raw)}」(글자)`));
 	return list.length > 0 ? list.join(" · ") : "(비어 있음)";
+}
+
+/** 아무 속성 값을 화면에 보일 글자로 */
+export function describeAny(v: unknown): string {
+	if (v === undefined) return "(속성 없음)";
+	if (isBlank(v)) return "(비어 있음)";
+	if (Array.isArray(v)) return v.map((x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x))).join(" · ");
+	if (typeof v === "boolean") return v ? "✓ 켬" : "✗ 끔";
+	if (typeof v === "object") return JSON.stringify(v);
+	return String(v);
+}
+
+/** 미리보기에 보일 글자 — WORD 축은 값 이름으로, 태그는 #으로, 그 밖의 속성은 있는 그대로 */
+export function describeChange(key: string, v: unknown, props: PropertyNames): string {
+	if (v === undefined) return "(속성 없음)";
+	if (key === props.tags) {
+		const tags = cleanTags(readTags({ v } as Frontmatter, "v"));
+		return tags.length > 0 ? tags.map((t) => `#${t}`).join(" ") : "(비어 있음)";
+	}
+	if (AXES.some((axis) => props[axis] === key)) return describeProp(v);
+	return describeAny(v);
 }
 
 /** 링크가 아닌 글에 맞는 값: 이름 그대로 → 앞 기호를 뗀 이름. 비슷한 값으로 짐작하지는 않는다 */

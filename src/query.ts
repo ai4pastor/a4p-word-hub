@@ -1,7 +1,7 @@
 import { AXES, AxisId, AxisRule, DEFAULT_RULES, Taxonomy } from "./types";
 import { NoteRecord } from "./word-index";
 import { resolveValue } from "./taxonomy";
-import { compareKo, nfc } from "./text";
+import { compareKo, isUnder, nfc } from "./text";
 
 /**
  * 조합 필터 — 옵시디언에 기대지 않는다(노드에서 시험).
@@ -40,13 +40,30 @@ export interface FilterState {
 	/** 이름에 든 글자(띄어 쓴 낱말 모두) */
 	text: string;
 	issue: IssueKind | null;
+	/** 탐색기에서 고른 묶음 — 이 폴더들 아래이거나 이 노트들인 것만. 값 없는 노트도 함께 본다 */
+	scope: FilterScope | null;
+}
+
+export interface FilterScope {
+	/** 조건 칩에 보일 이름 */
+	label: string;
+	/** 볼트 기준 폴더 경로("" = 볼트 전체) */
+	folders: string[];
+	files: string[];
+}
+
+/** 저장해 둘 묶음의 노트 수 한도 — 넘으면 앞에서부터만 남긴다 */
+export const SCOPE_FILES_MAX = 2000;
+
+function cloneScope(s: FilterScope | null): FilterScope | null {
+	return s ? { label: s.label, folders: s.folders.slice(), files: s.files.slice() } : null;
 }
 
 export const DEFAULT_MODE: Record<AxisId, MatchMode> = { W: "any", O: "any", R: "any", D: "all" };
 
 export function emptyFilter(): FilterState {
 	const ax = (axis: AxisId): AxisFilter => ({ include: [], exclude: [], mode: DEFAULT_MODE[axis] });
-	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", issue: null };
+	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", issue: null, scope: null };
 }
 
 export function cloneFilter(f: FilterState): FilterState {
@@ -58,6 +75,7 @@ export function cloneFilter(f: FilterState): FilterState {
 		years: f.years.slice(),
 		text: f.text,
 		issue: f.issue,
+		scope: cloneScope(f.scope),
 	};
 }
 
@@ -79,6 +97,12 @@ export function normalizeFilter(raw: unknown): FilterState {
 	f.years = Array.isArray(o.years) ? o.years.filter((x): x is number => typeof x === "number" && isFinite(x)) : [];
 	f.text = typeof o.text === "string" ? o.text : "";
 	f.issue = ISSUE_KINDS.includes(o.issue as IssueKind) ? (o.issue as IssueKind) : null;
+	if (o.scope && typeof o.scope === "object") {
+		const s = o.scope as Record<string, unknown>;
+		const folders = strs(s.folders);
+		const files = strs(s.files).slice(0, SCOPE_FILES_MAX);
+		if (folders.length + files.length > 0) f.scope = { label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : "고른 묶음", folders, files };
+	}
 	return f;
 }
 
@@ -89,12 +113,13 @@ export function isEmptyFilter(f: FilterState): boolean {
 		f.folders.length === 0 &&
 		f.years.length === 0 &&
 		!f.text.trim() &&
-		!f.issue
+		!f.issue &&
+		!f.scope
 	);
 }
 
 export function activeCount(f: FilterState): number {
-	let n = f.tags.length + f.folders.length + f.years.length + (f.issue ? 1 : 0);
+	let n = f.tags.length + f.folders.length + f.years.length + (f.issue ? 1 : 0) + (f.scope ? 1 : 0);
 	for (const a of AXES) n += f.axes[a].include.length + f.axes[a].exclude.length;
 	return n;
 }
@@ -240,6 +265,8 @@ export interface CompiledFilter {
 	years: Set<number>;
 	words: string[];
 	issue: IssueKind | null;
+	/** 묶음 조건 — 없으면 null */
+	scope: { folders: string[]; files: Set<string>; all: boolean } | null;
 	tax: Taxonomy;
 	rules: Record<AxisId, AxisRule>;
 	/** World 값 → 묶음 이름 */
@@ -287,6 +314,7 @@ export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisI
 		years: new Set(f.years),
 		words: f.text.toLowerCase().split(/\s+/).filter(Boolean).map(nfc),
 		issue: f.issue,
+		scope: f.scope ? { folders: f.scope.folders.filter(Boolean), files: new Set(f.scope.files), all: f.scope.folders.includes("") } : null,
 		tax,
 		rules,
 		groupOf,
@@ -337,6 +365,7 @@ function passesDim(rec: NoteRecord, c: CompiledFilter, dim: Dim): boolean {
 function passesFixed(rec: NoteRecord, c: CompiledFilter): boolean {
 	for (const w of c.words) if (!rec.lower.includes(w)) return false;
 	if (c.issue && !issuesOf(rec, c.tax, c.rules).includes(c.issue)) return false;
+	if (c.scope && !c.scope.all && !c.scope.files.has(rec.path) && !c.scope.folders.some((d) => isUnder(rec.path, d))) return false;
 	return true;
 }
 
@@ -602,6 +631,7 @@ export function describeFilter(f: FilterState, tax: Taxonomy): string {
 		for (const v of f.axes[axis].include) parts.push(short(axis, v));
 		for (const v of f.axes[axis].exclude) parts.push(`${short(axis, v)} 빼고`);
 	}
+	if (f.scope) parts.push(f.scope.label);
 	for (const t of f.tags) parts.push(`#${t}`);
 	for (const d of f.folders) parts.push(d || "볼트 맨 위");
 	for (const y of f.years) parts.push(String(y));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOp, describeProp, EditContext, EditOp, planNote, rawKey, resolvePlain, revertChange, singleAxes, tagName } from "../src/edit";
+import { applyOp, describeChange, describeProp, EditContext, EditOp, planNote, rawKey, resolvePlain, revertChange, singleAxes, tagName } from "../src/edit";
 import { DEFAULT_PROPS, DEFAULT_RULES } from "../src/types";
 import { Frontmatter } from "../src/values";
 import { L, sampleTaxonomy } from "./helpers";
@@ -211,5 +211,49 @@ describe("태그 하나 더하기 · 빼기", () => {
 		expect(tagName("/묵상/")).toBe("묵상");
 		expect(tagName("2026")).toBe("");
 		expect(tagName("#")).toBe("");
+	});
+});
+
+describe("아무 속성 넣기 · 빼기", () => {
+	it("없던 속성 · 빈 칸에는 어느 방식이든 넣는다", () => {
+		const fm: Frontmatter = { author: null, source: "" };
+		expect(
+			run(fm, { kind: "propSet", key: "author", value: "홍길동", mode: "skip" }, { kind: "propSet", key: "source", value: ["a"], mode: "skip" }, { kind: "propSet", key: "rating", value: 3, mode: "skip" }),
+		).toEqual([true, true, true]);
+		expect(fm).toEqual({ author: "홍길동", source: ["a"], rating: 3 });
+	});
+
+	it("값이 있으면: 건너뛰기 · 덮어쓰기 · 덧붙이기", () => {
+		const fm: Frontmatter = { author: "가", source: ["a", "b"], done: false, rating: 3 };
+		expect(run(fm, { kind: "propSet", key: "author", value: "나", mode: "skip" })).toEqual([false]);
+		expect(run(fm, { kind: "propSet", key: "author", value: "나", mode: "append" })).toEqual([true]);
+		expect(fm.author).toEqual(["가", "나"]);
+		expect(run(fm, { kind: "propSet", key: "source", value: ["b", "c"], mode: "append" }, { kind: "propSet", key: "source", value: ["a"], mode: "append" })).toEqual([true, false]);
+		expect(fm.source).toEqual(["a", "b", "c"]);
+		// 숫자 · 체크에는 덧붙이지 않는다
+		expect(run(fm, { kind: "propSet", key: "rating", value: 5, mode: "append" }, { kind: "propSet", key: "done", value: true, mode: "append" })).toEqual([false, false]);
+		expect(run(fm, { kind: "propSet", key: "done", value: true, mode: "overwrite" }, { kind: "propSet", key: "done", value: true, mode: "overwrite" })).toEqual([true, false]);
+		expect(fm.done).toBe(true);
+	});
+
+	it("빼기는 속성 줄째로 · 되돌리면 값이 돌아온다", () => {
+		const fm: Frontmatter = { world: L(W201), author: "가" };
+		const ops: EditOp[] = [{ kind: "propRemove", key: "author" }, { kind: "propRemove", key: "없는속성" }];
+		const changes = planNote(fm, ops, DEFAULT_PROPS, ctx);
+		expect(changes).toEqual([{ key: "author", before: "가", after: undefined }]);
+		expect(run(fm, ...ops)).toEqual([true, false]);
+		expect("author" in fm).toBe(false);
+		expect(revertChange(fm, changes[0])).toBe(true);
+		expect(fm.author).toBe("가");
+	});
+
+	it("미리보기 글자: WORD 축은 값 이름 · 태그는 # · 그 밖은 있는 그대로", () => {
+		expect(describeChange("world", L(W201), DEFAULT_PROPS)).toBe(W201);
+		expect(describeChange("tags", ["a", "#b"], DEFAULT_PROPS)).toBe("#a #b");
+		expect(describeChange("author", "홍길동", DEFAULT_PROPS)).toBe("홍길동");
+		expect(describeChange("source", ["a", "b"], DEFAULT_PROPS)).toBe("a · b");
+		expect(describeChange("done", true, DEFAULT_PROPS)).toBe("✓ 켬");
+		expect(describeChange("author", null, DEFAULT_PROPS)).toBe("(비어 있음)");
+		expect(describeChange("author", undefined, DEFAULT_PROPS)).toBe("(속성 없음)");
 	});
 });

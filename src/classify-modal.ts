@@ -1,16 +1,24 @@
 import { App, Modal, TFile } from "obsidian";
-import { buildClassifyOps, BuiltOps, CLASS_KEYS, ClassifyOptions, ClassKey, CurrentValues, defaultClassifyOptions, TemplateScan } from "./classify";
-import { describeProp, EditOp, KeyChange, resolvePlain } from "./edit";
+import { buildClassifyOps, BuiltOps, CLASS_KEYS, ClassifyOptions, ClassKey, CurrentValues, defaultClassifyOptions, ExistingMode, Proposal, TemplateScan } from "./classify";
+import { describeChange, EditOp, KeyChange, resolvePlain } from "./edit";
 import type WordHubPlugin from "./main";
 import { RunResult } from "./template-runner";
 import { nfc } from "./text";
 import { AxisId } from "./types";
-import { Frontmatter, readTags } from "./values";
 
 /**
  * 템플릿으로 분류 — ① 무엇을 돌릴지 확인 ② 노트마다 템플릿을 돌려 제안 받기 ③ 제안을 보고 고른 것만 적용.
  * ②까지는 노트에 아무것도 쓰지 않는다. ③의 쓰기는 허브의 다른 고치기와 같이 되돌릴 수 있다.
+ *
+ * 「값 입히기」(기준 노트의 값을 고른 노트에)도 ③의 화면을 그대로 쓴다 — 제안이 템플릿이 아니라 기준 노트에서 올 뿐이다.
  */
+
+/** 템플릿 없이 바로 ③으로 가는 경우(값 입히기) */
+export interface ClassifyPreset {
+	/** 기준 노트 */
+	note: TFile;
+	proposal: Proposal;
+}
 
 const FIRST_RUN = 20;
 const EMPTY_CURRENT: CurrentValues = { values: { W: [], O: [], R: [], D: [] }, plain: { W: [], O: [], R: [], D: [] }, tags: [] };
@@ -36,17 +44,31 @@ export class ClassifyModal extends Modal {
 		app: App,
 		private plugin: WordHubPlugin,
 		private files: TFile[],
-		private template: TFile,
-		private scan: TemplateScan,
+		private template: TFile | null,
+		private scan: TemplateScan | null,
+		private preset: ClassifyPreset | null = null,
 	) {
 		super(app);
 		this.limit = Math.min(files.length, FIRST_RUN);
 	}
 
+	/** 기준 노트의 값을 고른 노트들에 입히는 창 */
+	static imprint(app: App, plugin: WordHubPlugin, files: TFile[], preset: ClassifyPreset): ClassifyModal {
+		return new ClassifyModal(app, plugin, files, null, null, preset);
+	}
+
 	onOpen(): void {
 		this.modalEl.addClass("a4p-hub-bulk", "a4p-hub-classify");
-		this.titleEl.setText("템플릿으로 분류");
 		this.plugin.classifying = this;
+		if (this.preset) {
+			const proposal = this.preset.proposal;
+			this.titleEl.setText("값 입히기");
+			this.results = this.files.map((file) => ({ file, proposal, notices: [], error: null, wroteDirectly: false }));
+			this.phase = "review";
+			this.renderReview();
+			return;
+		}
+		this.titleEl.setText("템플릿으로 분류");
 		this.renderConfirm();
 	}
 
@@ -82,10 +104,12 @@ export class ClassifyModal extends Modal {
 	private renderConfirm(): void {
 		const el = this.contentEl;
 		el.empty();
+		const { template, scan } = this;
+		if (!template || !scan) return;
 		const total = this.files.length;
 		const head = el.createDiv({ cls: "a4p-hub-bulk-head" });
-		const name = head.createEl("strong", { text: `템플릿 「${this.template.basename}」` });
-		name.title = this.template.path;
+		const name = head.createEl("strong", { text: `템플릿 「${template.basename}」` });
+		name.title = template.path;
 		head.createDiv({ text: total === 1 ? `노트 「${this.files[0].basename}」에 돌립니다.` : `노트 ${total.toLocaleString()}개를 골랐습니다.` });
 
 		let startBtn: HTMLButtonElement | null = null;
@@ -108,7 +132,6 @@ export class ClassifyModal extends Modal {
 		const notes = el.createEl("ul", { cls: "a4p-hub-cl-notes" });
 		notes.createEl("li", { text: "노트마다 템플릿을 한 번씩 실행해 분류 제안을 받습니다. 이때는 노트에 아무것도 쓰지 않습니다." });
 		notes.createEl("li", { text: "받은 제안을 먼저 보여 드리고, 「적용」을 누른 노트만 속성을 고칩니다. 적용한 뒤에는 「되돌리기」로 돌릴 수 있습니다." });
-		const scan = this.scan;
 		if (scan.hosts.length > 0) {
 			notes.createEl("li", {
 				cls: "is-warn",
@@ -132,7 +155,8 @@ export class ClassifyModal extends Modal {
 	// ── ② 제안 받기 ───────────────────────────────────────
 
 	private async start(): Promise<void> {
-		if (this.phase !== "confirm") return;
+		const template = this.template;
+		if (this.phase !== "confirm" || !template) return;
 		this.phase = "running";
 		const targets = this.files.slice(0, this.limit);
 		const el = this.contentEl;
@@ -153,7 +177,7 @@ export class ClassifyModal extends Modal {
 		for (let i = 0; i < targets.length; i++) {
 			if (this.stopping) break;
 			now.setText(targets[i].basename);
-			const res = await this.plugin.runner.run(targets[i], this.template);
+			const res = await this.plugin.runner.run(targets[i], template);
 			this.results.push(res);
 			count.setText(`분류 제안을 받는 중… ${i + 1} / ${targets.length}`);
 			bar.style.width = `${Math.round(((i + 1) / targets.length) * 100)}%`;
@@ -186,12 +210,7 @@ export class ClassifyModal extends Modal {
 	}
 
 	private describe(key: string, v: unknown): string {
-		if (v === undefined) return "(속성 없음)";
-		if (key === this.plugin.settings.props.tags) {
-			const tags = readTags({ v } as Frontmatter, "v");
-			return tags.length > 0 ? tags.map((t) => `#${t}`).join(" ") : "(비어 있음)";
-		}
-		return describeProp(v);
+		return describeChange(key, v, this.plugin.settings.props);
 	}
 
 	private renderReview(): void {
@@ -204,7 +223,10 @@ export class ClassifyModal extends Modal {
 		const dropped = rows.reduce((n, r) => n + (r.built?.dropped.length ?? 0), 0);
 
 		const head = el.createDiv({ cls: "a4p-hub-bulk-head" });
-		head.createEl("strong", { text: `템플릿 「${this.template.basename}」의 분류 제안` });
+		const title = head.createEl("strong", {
+			text: this.preset ? `「${this.preset.note.basename}」의 값을 고른 노트에 입히기` : `템플릿 「${this.template?.basename ?? ""}」의 분류 제안`,
+		});
+		if (this.preset) title.title = this.preset.note.path;
 		const parts = [`노트 ${rows.length.toLocaleString()}개 중 바뀔 노트 ${changed.length.toLocaleString()}개`];
 		if (failed > 0) parts.push(`제안을 못 받은 노트 ${failed.toLocaleString()}개`);
 		if (dropped > 0) parts.push(`PKM 폴더에 없는 값 ${dropped.toLocaleString()}개는 뺌`);
@@ -229,10 +251,26 @@ export class ClassifyModal extends Modal {
 			check(this.axisLabel(key), `${this.axisLabel(key)} 제안을 적용합니다`, this.options.use[key], (v) => (this.options.use[key] = v));
 		}
 		opts.createSpan({ cls: "a4p-hub-cl-sep" });
-		check("빈 칸만 채우기", "값이 이미 있는 칸은 그대로 두고, 비어 있는 칸만 제안으로 채웁니다", this.options.fillOnly, (v) => (this.options.fillOnly = v));
+		const modeLab = opts.createEl("label", { cls: "a4p-hub-cl-opt" });
+		modeLab.title = "값이 이미 있는 칸을 어떻게 할지 — 비어 있는 칸은 어느 쪽이든 채웁니다";
+		modeLab.createSpan({ text: "값이 있는 칸은" });
+		const mode = modeLab.createEl("select", { cls: "dropdown a4p-hub-cl-mode" });
+		const modes: [ExistingMode, string][] = [
+			["replace", this.preset ? "기준 노트의 값으로 바꾸기" : "제안으로 바꾸기"],
+			["append", "있는 값에 덧붙이기"],
+			["keep", "그대로 두기(빈 칸만 채움)"],
+		];
+		for (const [value, text] of modes) mode.createEl("option", { value, text });
+		mode.value = this.options.existing;
+		mode.addEventListener("change", () => {
+			this.options.existing = mode.value as ExistingMode;
+			this.renderReview();
+		});
 		check(
 			`${this.axisLabel("R")}도 바꾸기`,
-			`끄면 ${this.axisLabel("R")}는 비어 있을 때만 채웁니다 — 분류 템플릿은 늘 처음 단계(입력)를 적기 때문에, 이미 진행된 노트의 단계가 되돌아가지 않게 합니다`,
+			this.preset
+				? `끄면 ${this.axisLabel("R")}는 비어 있을 때만 채웁니다 — 노트마다 진행 단계가 다를 수 있어 기본으로는 건드리지 않습니다`
+				: `끄면 ${this.axisLabel("R")}는 비어 있을 때만 채웁니다 — 분류 템플릿은 늘 처음 단계(입력)를 적기 때문에, 이미 진행된 노트의 단계가 되돌아가지 않게 합니다`,
 			this.options.overwriteRoute,
 			(v) => (this.options.overwriteRoute = v),
 		);
@@ -297,10 +335,13 @@ export class ClassifyModal extends Modal {
 		}
 		this.applying = true;
 		const items = picked.filter((r) => r.built).map((r) => ({ path: r.result.file.path, ops: (r.built as BuiltOps).ops }));
-		const plan = this.plugin.writer.planEach(items, `템플릿 분류 — 노트 ${items.length.toLocaleString()}개`);
+		const label = this.preset
+			? `값 입히기 — 노트 ${items.length.toLocaleString()}개 ← 「${this.preset.note.basename}」`
+			: `템플릿 분류 — 노트 ${items.length.toLocaleString()}개`;
+		const plan = this.plugin.writer.planEach(items, label);
 		this.close();
 		const res = await this.plugin.writer.apply(plan);
-		const parts = [`노트 ${res.written.toLocaleString()}개를 분류했습니다`];
+		const parts = [this.preset ? `노트 ${res.written.toLocaleString()}개에 값을 입혔습니다` : `노트 ${res.written.toLocaleString()}개를 분류했습니다`];
 		if (res.failed.length > 0) parts.push(`${res.failed.length}개는 쓰지 못했습니다`);
 		this.plugin.notice(`${parts.join(" · ")} — 잘못됐으면 「되돌리기」`);
 		this.plugin.touchUndo();

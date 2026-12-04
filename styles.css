@@ -1107,6 +1107,145 @@
 	color: var(--text-warning, var(--text-error));
 }
 
+/* ── 여러 개 고르기 창 ── */
+
+.modal.a4p-hub-multi {
+	width: min(92vw, 620px);
+}
+
+.a4p-hub-mp-input {
+	width: 100%;
+}
+
+.a4p-hub-mp-chosen {
+	min-height: 30px;
+	margin: 8px 0;
+}
+
+.a4p-hub-mp-list {
+	max-height: 44vh;
+	overflow-y: auto;
+	margin-bottom: 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+}
+
+.a4p-hub-mp-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px;
+	cursor: pointer;
+}
+
+.a4p-hub-mp-row:hover,
+.a4p-hub-mp-row.is-cursor {
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-mp-check {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	border: 1px solid var(--text-faint);
+	border-radius: 4px;
+	font-size: 12px;
+	line-height: 14px;
+	text-align: center;
+}
+
+.a4p-hub-mp-row.is-picked .a4p-hub-mp-check {
+	border-color: var(--interactive-accent);
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-mp-row.is-picked .a4p-hub-mp-check::before {
+	content: "✓";
+}
+
+.a4p-hub-mp-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-chip.is-tag.is-tag {
+	border-color: var(--background-modifier-border);
+}
+
+/* ── 속성 고치기 창 ── */
+
+.modal.a4p-hub-propmodal {
+	width: min(92vw, 680px);
+}
+
+.a4p-hub-pm-seg {
+	display: inline-flex;
+	margin-bottom: 12px;
+}
+
+.a4p-hub-pm-seg button.a4p-hub-segbtn {
+	height: 30px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+	cursor: pointer;
+}
+
+.a4p-hub-pm-seg button.a4p-hub-segbtn.is-on {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-pm-mode {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 10px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-pm-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1.4fr) 18px;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 6px;
+}
+
+.a4p-hub-pm-row input[type="text"],
+.a4p-hub-pm-row input[type="number"],
+.a4p-hub-pm-row input[type="date"] {
+	width: 100%;
+}
+
+.a4p-hub-pm-value {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+}
+
+.a4p-hub-pm-check {
+	cursor: pointer;
+}
+
+.a4p-hub-cl-mode {
+	height: 26px;
+	margin-left: 4px;
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-chip.is-scope {
+	border-color: var(--interactive-accent);
+}
+
 /* ── 보기 전환 ── */
 
 .a4p-hub-seg {

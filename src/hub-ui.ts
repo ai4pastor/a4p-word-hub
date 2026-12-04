@@ -460,8 +460,9 @@ export class HubUI extends Component {
 	 * 「값이 없는 노트」를 찾는 점검 때만 볼트 전체를 본다.
 	 */
 	private baseRecords(): NoteRecord[] {
-		const issue = this.session.filter.issue;
-		return issue === "noWord" || issue === "emptyKey" ? this.store.index.list() : this.store.index.listWord();
+		const { issue, scope } = this.session.filter;
+		// 탐색기에서 고른 묶음을 볼 때도 값 없는 노트까지 본다 — 분류하러 들어온 노트가 바로 그것이기 때문
+		return scope || issue === "noWord" || issue === "emptyKey" ? this.store.index.list() : this.store.index.listWord();
 	}
 
 	private mutate(edit: (f: FilterState) => void): void {
@@ -776,6 +777,11 @@ export class HubUI extends Component {
 		const res = this.result;
 		if (!res) return;
 		const chips = el.createDiv({ cls: "a4p-hub-chips" });
+		if (f.scope) {
+			const scope = f.scope;
+			const chip = this.chip(chips, "is-folder is-scope", `📂 ${scope.label}`, () => this.mutate((x) => (x.scope = null)));
+			chip.title = [...scope.folders.map((d) => `폴더: ${d || "볼트 전체"}`), scope.files.length > 0 ? `노트 ${scope.files.length.toLocaleString()}개` : ""].filter(Boolean).join("\n");
+		}
 		for (const axis of AXES) {
 			for (const v of f.axes[axis].include) {
 				const entry = findEntry(this.store.taxonomy, v);
@@ -1284,13 +1290,15 @@ export class HubUI extends Component {
 			b.title = title;
 			b.addEventListener("click", onClick);
 		};
-		btn("값 더하기", "고른 노트에 값 하나를 더합니다", () => actions.bulkAdd(recs()));
-		btn("값 빼기", "고른 노트에서 값 하나를 뺍니다", () => actions.bulkRemove(recs()));
+		btn("값 더하기", "고른 노트에 값 · 태그를 더합니다(여러 개를 한 번에)", () => actions.bulkAdd(recs()));
+		btn("값 빼기", "고른 노트에서 값 · 태그를 뺍니다(여러 개를 한 번에)", () => actions.bulkRemove(recs()));
 		btn("값 바꾸기", "고른 노트의 값 하나를 다른 값으로 바꿉니다", () => actions.bulkReplace(recs()));
 		btn("단계 옮기기", "고른 노트의 Route를 정합니다", () => actions.bulkRoute(recs()));
+		btn("값 입히기", "기준 노트 하나를 고르면 그 노트의 WORD 값을 고른 노트에 입힙니다(칸별로 고르고, 보고 적용)", () => actions.imprint(recs()));
 		if (actions.canClassify) {
 			btn("템플릿으로 분류", "고른 노트에 분류 템플릿을 돌려 제안을 받습니다(제안을 보고 적용)", () => actions.classify(recs().map((r) => r.path)));
 		}
+		btn("속성 고치기", "author · source 같은 다른 속성을 고른 노트에 넣거나 뺍니다(WORD 축 · 태그는 위 단추로)", () => actions.editProps(recs()));
 		const trash = el.createEl("button", { cls: "a4p-hub-selbtn is-danger", text: "휴지통으로" });
 		trash.title = "고른 노트를 휴지통으로 옮깁니다(영구 삭제 아님 · 옮기기 전에 목록을 보여 줍니다)";
 		trash.addEventListener("click", () =>

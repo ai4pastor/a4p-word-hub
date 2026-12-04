@@ -1,7 +1,10 @@
 import { Notice, TFile, TFolder } from "obsidian";
 import { BulkModal } from "./bulk-modal";
 import { ClassifyModal } from "./classify-modal";
-import { EditOp } from "./edit";
+import { proposalFromValues } from "./classify";
+import { EditOp, tagName } from "./edit";
+import { MultiItem, MultiPickModal } from "./multi-pick";
+import { KnownProp, PropKind, PropModal } from "./prop-modal";
 import type WordHubPlugin from "./main";
 import { badNameChar, NameModal } from "./name-modal";
 import { ListPicker, PickItem, TagPicker } from "./picker";
@@ -75,7 +78,7 @@ export class HubActions {
 			return;
 		}
 		const plan = this.plugin.writer.plan(paths, ops, label);
-		new BulkModal(this.app, plan, async () => {
+		new BulkModal(this.app, plan, this.plugin.settings.props, async () => {
 			const res = await this.plugin.writer.apply(plan);
 			this.report(res.written, res.failed.length);
 		}).open();
@@ -114,20 +117,184 @@ export class HubActions {
 
 	// ── 여러 노트에 한 번에 ─────────────────────────────────
 
+	private static readonly TAG = "tags";
+
+	private static multi(item: PickItem): MultiItem {
+		const { axis } = HubActions.split(item);
+		return { key: item.value, label: item.label, hint: item.hint, kind: axis };
+	}
+
+	/** 볼트의 태그(많이 쓴 순) — records를 주면 그 노트들이 가진 태그만 */
+	private tagItems(records?: NoteRecord[]): MultiItem[] {
+		const counts = new Map<string, number>();
+		for (const rec of records ?? this.plugin.store.index.list()) {
+			for (const t of rec.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+		}
+		return Array.from(counts.entries())
+			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+			.map(([tag, n]) => ({ key: `${HubActions.TAG}\n${tag}`, label: `#${tag}`, hint: `태그 · 노트 ${n.toLocaleString()}개`, kind: "tag" }));
+	}
+
+	/** 고른 열쇠들 → 고칠 내용. 값은 더하기/빼기, 태그는 태그 더하기/빼기 */
+	private multiOps(keys: string[], add: boolean): { ops: EditOp[]; names: string[] } {
+		const ops: EditOp[] = [];
+		const names: string[] = [];
+		for (const key of keys) {
+			const i = key.indexOf("\n");
+			const head = key.slice(0, i);
+			const value = key.slice(i + 1);
+			if (head === HubActions.TAG) {
+				ops.push(add ? { kind: "tagAdd", value } : { kind: "tagRemove", value });
+				names.push(`#${value}`);
+			} else {
+				const axis = head as AxisId;
+				ops.push(add ? { kind: "add", axis, value } : { kind: "remove", axis, value });
+				names.push(value);
+			}
+		}
+		return { ops, names };
+	}
+
+	/** 값 · 태그를 여러 개 골라 한 번에 더한다(미리보기는 한 번) */
 	bulkAdd(records: NoteRecord[]): void {
-		const items = this.entryItems(["W", "O", "D"]);
-		new ListPicker(this.app, `노트 ${records.length}개에 더할 값 고르기`, items, (it) => {
-			const { axis, value } = HubActions.split(it);
-			this.confirm(records.map((r) => r.path), [{ kind: "add", axis, value }], `${value} 더하기`);
+		const items = [...this.entryItems(["W", "O", "D"]).map(HubActions.multi), ...this.tagItems()];
+		new MultiPickModal(this.app, {
+			title: `노트 ${records.length.toLocaleString()}개에 더할 값 · 태그`,
+			placeholder: "값이나 태그 이름으로 찾기 — 여러 개를 고를 수 있습니다",
+			items,
+			cta: (n) => (n > 0 ? `${n}개 더하기 — 미리보기` : "더할 것을 골라 주세요"),
+			create: (query) => {
+				const name = tagName(query);
+				return name ? { key: `${HubActions.TAG}\n${name}`, label: `#${name}`, hint: "새 태그로 더하기", kind: "tag" } : null;
+			},
+			onSubmit: (keys) => {
+				const { ops, names } = this.multiOps(keys, true);
+				this.confirm(records.map((r) => r.path), ops, names.length === 1 ? `${names[0]} 더하기` : `${names.length}개 더하기 — ${names.join(" · ")}`);
+			},
 		}).open();
 	}
 
+	/** 고른 노트들이 가진 값 · 태그 가운데 여러 개를 골라 한 번에 뺀다 */
 	bulkRemove(records: NoteRecord[]): void {
-		const items = this.presentItems(records);
-		new ListPicker(this.app, `노트 ${records.length}개에서 뺄 값 고르기 — 고른 노트가 가진 값`, items, (it) => {
-			const { axis, value } = HubActions.split(it);
-			this.confirm(records.map((r) => r.path), [{ kind: "remove", axis, value }], `${value} 빼기`);
-		}, "고른 노트에 값이 없습니다").open();
+		const items = [...this.presentItems(records).map(HubActions.multi), ...this.tagItems(records)];
+		new MultiPickModal(this.app, {
+			title: `노트 ${records.length.toLocaleString()}개에서 뺄 값 · 태그`,
+			placeholder: "고른 노트가 가진 값 · 태그 — 여러 개를 고를 수 있습니다",
+			items,
+			cta: (n) => (n > 0 ? `${n}개 빼기 — 미리보기` : "뺄 것을 골라 주세요"),
+			emptyText: "고른 노트에 값이 없습니다",
+			onSubmit: (keys) => {
+				const { ops, names } = this.multiOps(keys, false);
+				this.confirm(records.map((r) => r.path), ops, names.length === 1 ? `${names[0]} 빼기` : `${names.length}개 빼기 — ${names.join(" · ")}`);
+			},
+		}).open();
+	}
+
+	// ── 값 입히기(기준 노트의 값을 고른 노트에) ─────────────
+
+	imprint(records: NoteRecord[]): void {
+		if (this.plugin.classifying || this.plugin.writer.isBusy) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+			return;
+		}
+		const targets = new Set(records.map((r) => r.path));
+		const tax = this.tax;
+		const items: PickItem[] = this.plugin.store.index
+			.listWord()
+			.slice()
+			.sort((a, b) => b.mtime - a.mtime)
+			.map((r) => {
+				const w = r.values.W.map((v) => tax.byValue.W.get(v)?.code ?? tax.byValue.W.get(v)?.bare ?? v);
+				const rest = [...r.values.O, ...r.values.R, ...r.values.D].map((v) => findEntry(tax, v)?.bare ?? v);
+				return { value: r.path, label: r.name, hint: [...w, ...rest].slice(0, 6).join(" · ") };
+			});
+		new ListPicker(
+			this.app,
+			`기준 노트 고르기 — 이 노트의 WORD 값을 고른 노트 ${records.length.toLocaleString()}개에 입힙니다`,
+			items,
+			(it) => {
+				const rec = this.plugin.store.index.get(it.value);
+				const note = this.app.vault.getAbstractFileByPath(it.value);
+				if (!rec || !(note instanceof TFile)) return;
+				const files: TFile[] = [];
+				for (const path of targets) {
+					if (path === rec.path) continue;
+					const file = this.app.vault.getAbstractFileByPath(path);
+					if (file instanceof TFile && this.plugin.store.inScope(nfc(file.path))) files.push(file);
+				}
+				if (files.length === 0) {
+					this.plugin.notice("값을 입힐 노트가 없습니다(기준 노트 자신은 뺍니다).");
+					return;
+				}
+				ClassifyModal.imprint(this.app, this.plugin, files, { note, proposal: proposalFromValues(rec.values, rec.tags) }).open();
+			},
+			"WORD 값이 있는 노트가 없습니다",
+		).open();
+	}
+
+	// ── 아무 속성 넣기 · 빼기 ──────────────────────────────
+
+	/** WORD 축 · 태그 말고 다른 속성(author · source …)을 고른 노트에 넣고 뺀다 */
+	editProps(records: NoteRecord[]): void {
+		if (this.plugin.classifying || this.plugin.writer.isBusy) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+			return;
+		}
+		const props = this.plugin.settings.props;
+		const reserved = new Map<string, string>();
+		for (const axis of AXES) reserved.set(props[axis].toLowerCase(), `${this.axisName(axis)} 축은 「값 더하기 · 값 빼기 · 값 바꾸기」로 고칩니다.`);
+		reserved.set(props.tags.toLowerCase(), "태그는 「값 더하기 · 값 빼기」에서 고칩니다.");
+		reserved.set("position", "옵시디언이 쓰는 이름입니다.");
+
+		// 고른 노트들이 가진 속성(빼기 목록) — 옵시디언이 읽어 둔 머리말에서
+		const counts = new Map<string, number>();
+		const sample = new Map<string, unknown>();
+		const paths: string[] = [];
+		for (const rec of records) {
+			const file = this.app.vault.getAbstractFileByPath(rec.path);
+			if (!(file instanceof TFile) || !this.plugin.store.inScope(nfc(file.path))) continue;
+			paths.push(file.path);
+			const fm = this.plugin.writer.frontmatter(file);
+			if (!fm) continue;
+			for (const key of Object.keys(fm)) {
+				if (reserved.has(key.toLowerCase())) continue;
+				counts.set(key, (counts.get(key) ?? 0) + 1);
+				if (!sample.has(key) && fm[key] !== null && fm[key] !== "") sample.set(key, fm[key]);
+			}
+		}
+		if (paths.length === 0) {
+			this.plugin.notice("고칠 수 있는 노트가 없습니다.");
+			return;
+		}
+		const guess = (v: unknown): PropKind => (typeof v === "number" ? "number" : typeof v === "boolean" ? "checkbox" : Array.isArray(v) ? "list" : "text");
+		const present: KnownProp[] = Array.from(counts.entries())
+			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+			.map(([name, count]) => ({ name, count, kind: guess(sample.get(name)) }));
+
+		// 이름 자동완성 — 옵시디언이 아는 속성 이름과 종류(공개 API가 아니라 없으면 고른 노트의 속성만)
+		const widgetKind: Record<string, PropKind> = { number: "number", checkbox: "checkbox", date: "date", datetime: "date", multitext: "list", aliases: "list", tags: "list" };
+		const known = new Map<string, KnownProp>();
+		const cache = this.app.metadataCache as unknown as { getAllPropertyInfos?: () => Record<string, { name?: string; widget?: string; type?: string }> };
+		try {
+			const infos = cache.getAllPropertyInfos?.() ?? {};
+			for (const info of Object.values(infos)) {
+				const name = typeof info.name === "string" ? info.name : "";
+				if (!name || reserved.has(name.toLowerCase())) continue;
+				known.set(name, { name, count: 0, kind: widgetKind[info.widget ?? info.type ?? ""] ?? "text" });
+			}
+		} catch (e) {
+			console.error("A4P WORD 허브: 속성 이름 목록을 읽지 못했습니다", e);
+		}
+		for (const p of present) if (!known.has(p.name)) known.set(p.name, p);
+		const knownList = Array.from(known.values()).sort((a, b) => a.name.localeCompare(b.name));
+
+		new PropModal(this.app, {
+			total: paths.length,
+			known: knownList,
+			present,
+			reserved,
+			onSubmit: (ops, label) => this.confirm(paths, ops, label),
+		}).open();
 	}
 
 	bulkReplace(records: NoteRecord[]): void {

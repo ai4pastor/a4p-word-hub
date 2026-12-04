@@ -1,11 +1,12 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { Menu, Notice, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
 import type { ClassifyModal } from "./classify-modal";
 import { FrontTap } from "./front-tap";
 import { HubModal, OLD_HUB_VIEW } from "./hub-host";
 import { HubActions } from "./hub-actions";
 import type { HubHost, HubSession, HubUI } from "./hub-ui";
 import { ListPicker } from "./picker";
-import { cloneFilter, emptyFilter, FilterState } from "./query";
+import { cloneFilter, emptyFilter, FilterState, SCOPE_FILES_MAX } from "./query";
+import { isUnder, nfc } from "./text";
 import { HubSettingTab } from "./settings";
 import { HubSettings, normalizeSettings } from "./settings-data";
 import { HubStore } from "./store";
@@ -63,6 +64,10 @@ export default class WordHubPlugin extends Plugin {
 		this.addCommand({ id: "open-from-note", name: "지금 노트의 WORD 값으로 허브 열기", callback: () => void this.openFromNote() });
 		this.addCommand({ id: "open-saved-view", name: "저장한 보기 열기", callback: () => this.pickSavedView() });
 		this.addCommand({ id: "classify-note", name: "지금 노트를 템플릿으로 분류", callback: () => void this.classifyActive() });
+
+		// 탐색기에서 폴더 · 고른 노트를 우클릭 → 허브로(등록만 한다 — 차림표가 열릴 때 일한다)
+		this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.explorerMenu(menu, [file])));
+		this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => this.explorerMenu(menu, files)));
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
@@ -132,6 +137,67 @@ export default class WordHubPlugin extends Plugin {
 		if (filter.axes.W.include.length === 0 && filter.axes.D.include.length === 0) filter.axes.O.include = rec.values.O.slice();
 		this.applyFilter(filter);
 		this.openModal();
+	}
+
+	// ── 탐색기 차림표 ─────────────────────────────────────
+
+	/** 탐색기에서 우클릭한 것(폴더 · 노트 · 여러 개)에 허브로 가는 길을 더한다 */
+	private explorerMenu(menu: Menu, nodes: TAbstractFile[]): void {
+		const folders = nodes.filter((n): n is TFolder => n instanceof TFolder);
+		const files = nodes.filter((n): n is TFile => n instanceof TFile && n.extension === "md");
+		if (folders.length + files.length === 0) return;
+		// 노트 하나는 그 노트를 여는 것으로 충분하다 — 「허브에서 보기」는 폴더나 여러 개일 때만
+		if (folders.length > 0 || files.length > 1) {
+			menu.addItem((item) =>
+				item
+					.setTitle("WORD 허브에서 보기")
+					.setIcon("network")
+					.onClick(() => this.openScope(folders, files)),
+			);
+		}
+		if (this.actions.canClassify) {
+			menu.addItem((item) =>
+				item
+					.setTitle(folders.length > 0 || files.length > 1 ? "WORD 허브 — 템플릿으로 분류" : "WORD 허브 — 이 노트를 템플릿으로 분류")
+					.setIcon("wand")
+					.onClick(() => void this.classifyScope(folders, files)),
+			);
+		}
+	}
+
+	private scopeLabel(folders: TFolder[], files: TFile[]): string {
+		if (folders.length === 1 && files.length === 0) return folders[0].isRoot() ? "볼트 전체" : folders[0].name;
+		if (folders.length === 0) return files.length === 1 ? files[0].basename : `고른 노트 ${files.length.toLocaleString()}개`;
+		return `고른 항목 ${(folders.length + files.length).toLocaleString()}개`;
+	}
+
+	/** 그 폴더 · 노트들만 허브에 띄운다 — 값 없는 노트도 함께 보인다 */
+	openScope(folders: TFolder[], files: TFile[]): void {
+		const filter = emptyFilter();
+		filter.scope = {
+			label: this.scopeLabel(folders, files),
+			folders: folders.map((f) => (f.isRoot() ? "" : nfc(f.path))),
+			files: files.slice(0, SCOPE_FILES_MAX).map((f) => nfc(f.path)),
+		};
+		if (files.length > SCOPE_FILES_MAX) this.notice(`고른 노트가 많아 앞의 ${SCOPE_FILES_MAX.toLocaleString()}개만 봅니다.`);
+		this.applyFilter(filter);
+		this.openModal();
+	}
+
+	/** 그 폴더(하위 폴더 포함) · 노트들을 분류 템플릿으로 — 최근에 고친 노트부터 */
+	async classifyScope(folders: TFolder[], files: TFile[]): Promise<void> {
+		await this.store.ensureReady();
+		const picked = new Map<string, TFile>();
+		for (const f of files) picked.set(f.path, f);
+		if (folders.length > 0) {
+			const dirs = folders.map((f) => (f.isRoot() ? "" : nfc(f.path)));
+			for (const f of this.app.vault.getMarkdownFiles()) {
+				const path = nfc(f.path);
+				if (dirs.some((d) => d === "" || isUnder(path, d))) picked.set(f.path, f);
+			}
+		}
+		const sorted = Array.from(picked.values()).sort((a, b) => b.stat.mtime - a.stat.mtime);
+		this.actions.classify(sorted.map((f) => f.path));
 	}
 
 	/** 지금 연 노트 하나를 분류 템플릿으로 — 값이 없는 노트도 된다 */

@@ -7,7 +7,9 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "typecheck": "tsc -noEmit -skipLibCheck",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed": "node scripts/seed-test-notes.mjs",
+    "check:app": "node scripts/app-check.mjs"
   },
   "keywords": [
     "obsidian",

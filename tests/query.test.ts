@@ -284,3 +284,30 @@ describe("저장된 조건 되살리기", () => {
 		expect(f.issue).toBe("over");
 	});
 });
+
+describe("묶음(탐색기에서 고른 폴더 · 노트)", () => {
+	it("폴더 아래이거나 고른 노트인 것만 — 값 없는 노트도 포함", () => {
+		const inFolder = run((f) => (f.scope = { label: "100. 메모", folders: ["100. 메모"], files: [] }));
+		expect(inFolder.hits.map((r) => r.name).sort()).toEqual(["그냥 메모", "속죄론 정리", "십자가 조각"]);
+		const picked = run((f) => (f.scope = { label: "고른 노트 2개", folders: [], files: [notes[0].path, notes[6].path] }));
+		expect(picked.hits.map((r) => r.name).sort()).toEqual(["261129_청_거울", "그냥 메모"]);
+		const both = run((f) => {
+			f.scope = { label: "묶음", folders: ["100. 메모"], files: [notes[0].path] };
+			toggleInclude(f, "D", "🔖십자가");
+		});
+		expect(both.hits.map((r) => r.name).sort()).toEqual(["261129_청_거울", "속죄론 정리", "십자가 조각"]);
+	});
+
+	it("볼트 전체(\"\")는 모두 · 비슷한 이름의 폴더는 섞이지 않는다", () => {
+		expect(run((f) => (f.scope = { label: "볼트", folders: [""], files: [] })).hits.length).toBe(notes.length);
+		expect(run((f) => (f.scope = { label: "x", folders: ["100. 메"], files: [] })).hits.length).toBe(0);
+	});
+
+	it("저장된 값 정리 · 빈 묶음은 없는 것으로 · 조건 설명에 이름이 나온다", () => {
+		const f = normalizeFilter({ scope: { label: " 인박스 ", folders: ["000. inbox"], files: [1, "a.md"] } });
+		expect(f.scope).toEqual({ label: "인박스", folders: ["000. inbox"], files: ["a.md"] });
+		expect(isEmptyFilter(f)).toBe(false);
+		expect(describeFilter(f, tax)).toBe("인박스");
+		expect(normalizeFilter({ scope: { label: "x", folders: [], files: [] } }).scope).toBeNull();
+	});
+});

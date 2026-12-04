@@ -59,17 +59,31 @@ export function readProposal(before: Frontmatter, after: Frontmatter, props: Pro
 	return { values, tags, touched, otherKeys };
 }
 
+/** 기준 노트의 값을 그대로 제안으로 — 값이 있는 칸만 손댄 것으로 친다(값 입히기) */
+export function proposalFromValues(values: Record<AxisId, string[]>, tags: string[]): Proposal {
+	const touched: ClassKey[] = AXES.filter((axis) => values[axis].length > 0);
+	if (tags.length > 0) touched.push("tags");
+	return {
+		values: { W: values.W.slice(), O: values.O.slice(), R: values.R.slice(), D: values.D.slice() },
+		tags: tags.slice(),
+		touched,
+		otherKeys: [],
+	};
+}
+
 export interface ClassifyOptions {
 	/** 칸마다 제안을 쓸지 */
 	use: Record<ClassKey, boolean>;
-	/** 값이 이미 있는 칸은 그대로 두고 빈 칸만 채운다 */
-	fillOnly: boolean;
+	/** 값이 이미 있는 칸을 어떻게 할지 — 제안으로 바꾸기 · 제안을 덧붙이기 · 그대로 두기(빈 칸만 채움) */
+	existing: ExistingMode;
 	/** Route에 값이 있어도 제안으로 바꾼다(끄면 비어 있을 때만 채운다) */
 	overwriteRoute: boolean;
 }
 
+export type ExistingMode = "replace" | "append" | "keep";
+
 export function defaultClassifyOptions(): ClassifyOptions {
-	return { use: { W: true, O: true, R: true, D: true, tags: true }, fillOnly: false, overwriteRoute: false };
+	return { use: { W: true, O: true, R: true, D: true, tags: true }, existing: "replace", overwriteRoute: false };
 }
 
 /** 지금 노트의 값(색인 기록에서) */
@@ -119,15 +133,18 @@ export function buildClassifyOps(
 		}
 		if (values.length === 0) continue;
 		const has = current.values[axis].length + current.plain[axis].length > 0;
-		if (has && (options.fillOnly || (axis === "R" && !options.overwriteRoute))) {
+		if (has && (options.existing === "keep" || (axis === "R" && !options.overwriteRoute))) {
 			kept.push(axis);
 			continue;
 		}
-		ops.push({ kind: "setAll", axis, values });
+		// 덧붙이기: 있는 값은 두고 없는 값만 더한다(Route는 값이 하나뿐이라 바꾸기와 같다)
+		if (has && options.existing === "append" && axis !== "R") for (const value of values) ops.push({ kind: "add", axis, value });
+		else ops.push({ kind: "setAll", axis, values });
 	}
 	if (options.use.tags && proposal.touched.includes("tags")) {
 		if (proposal.tags.length === 0) empty.push("tags");
-		else if (current.tags.length > 0 && options.fillOnly) kept.push("tags");
+		else if (current.tags.length > 0 && options.existing === "keep") kept.push("tags");
+		else if (current.tags.length > 0 && options.existing === "append") for (const value of proposal.tags) ops.push({ kind: "tagAdd", value });
 		else ops.push({ kind: "tags", values: proposal.tags.slice() });
 	}
 	return { ops, dropped, kept, empty };

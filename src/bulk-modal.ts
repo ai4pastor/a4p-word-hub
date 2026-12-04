@@ -1,5 +1,6 @@
 import { App, Modal } from "obsidian";
-import { describeProp } from "./edit";
+import { describeChange } from "./edit";
+import { PropertyNames } from "./types";
 import { Plan } from "./writer";
 
 /** 여러 노트를 고치기 전 — 무엇이 바뀌는지 먼저 보여 주고, 「적용」을 눌러야 쓴다. */
@@ -12,6 +13,7 @@ export class BulkModal extends Modal {
 	constructor(
 		app: App,
 		private plan: Plan,
+		private props: PropertyNames,
 		private onApply: () => void | Promise<void>,
 	) {
 		super(app);
@@ -37,9 +39,9 @@ export class BulkModal extends Modal {
 				for (const c of note.changes) {
 					const line = row.createDiv({ cls: "a4p-hub-bulk-change" });
 					line.createSpan({ cls: "a4p-hub-bulk-key", text: c.key });
-					line.createSpan({ cls: "a4p-hub-bulk-before", text: c.before === undefined ? "(속성 없음)" : describeProp(c.before) });
+					line.createSpan({ cls: "a4p-hub-bulk-before", text: describeChange(c.key, c.before, this.props) });
 					line.createSpan({ cls: "a4p-hub-bulk-arrow", text: "→" });
-					line.createSpan({ cls: "a4p-hub-bulk-after", text: c.after === undefined ? "(속성 없음)" : describeProp(c.after) });
+					line.createSpan({ cls: "a4p-hub-bulk-after", text: describeChange(c.key, c.after, this.props) });
 				}
 			}
 			if (total > SHOW_MAX) list.createDiv({ cls: "a4p-hub-bulk-more", text: `… 그 밖에 ${(total - SHOW_MAX).toLocaleString()}개 (같은 방식으로 바뀝니다)` });

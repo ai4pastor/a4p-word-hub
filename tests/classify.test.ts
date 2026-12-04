@@ -96,11 +96,24 @@ describe("제안 → 고칠 내용", () => {
 		const fm: Frontmatter = { world: L(W201), tags: ["기존"] };
 		const p = readProposal(fm, templateWrites(fm), DEFAULT_PROPS);
 		const opt = defaultClassifyOptions();
-		opt.fillOnly = true;
+		opt.existing = "keep";
 		const built = buildClassifyOps(p, current(fm), opt, resolve);
 		expect(built.kept.sort()).toEqual(["W", "tags"]);
 		const keys = planNote(fm, built.ops, DEFAULT_PROPS, ctx).map((c) => c.key).sort();
 		expect(keys).toEqual(["doctrine", "outcome", "route"]);
+	});
+
+	it("덧붙이기: 있는 값은 두고 제안을 더한다 · Route는 그대로", () => {
+		const fm: Frontmatter = { world: L(W201), doctrine: [L("🔖성육신")], route: L("📝완료"), tags: ["기존"] };
+		const p = readProposal(fm, templateWrites(fm), DEFAULT_PROPS);
+		const opt = defaultClassifyOptions();
+		opt.existing = "append";
+		const built = buildClassifyOps(p, current(fm), opt, resolve);
+		const after = Object.fromEntries(planNote(fm, built.ops, DEFAULT_PROPS, ctx).map((c) => [c.key, c.after]));
+		expect(after.world).toEqual([L(W201), L(W203)]);
+		expect(after.doctrine).toEqual([L("🔖성육신"), L("🔖십자가"), L("🔖부활")]);
+		expect(after.tags).toEqual(["기존", "산상수훈", "청년사역"]);
+		expect("route" in after).toBe(false);
 	});
 
 	it("칸을 끄면 그 칸은 쓰지 않는다", () => {
