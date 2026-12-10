@@ -303,6 +303,19 @@ export class HubSettingTab extends PluginSettingTab {
 					this.plugin.refreshViews();
 				}),
 			);
+
+		new Setting(el).setName("노트 관리").setHeading();
+		new Setting(el)
+			.setName("노트 하나는 바로 휴지통으로")
+			.setDesc(
+				"켜면 노트 하나를 휴지통으로 옮길 때 목록 창을 띄우지 않고 바로 옮깁니다 — 읽으면서 하나씩 치울 때 편합니다. 옮긴 직후의 알림이나 허브 위쪽의 「되살리기」로 제자리에 되돌릴 수 있습니다(옵시디언을 껐다 켠 뒤에는 휴지통에서 꺼내야 합니다). 끄면 하나를 옮길 때도 먼저 보여 줍니다. 여러 노트는 늘 목록을 먼저 보여 줍니다. 어느 쪽이든 영구 삭제는 하지 않습니다.",
+			)
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.quickTrash).onChange(async (v) => {
+					this.plugin.settings.quickTrash = v;
+					await this.plugin.saveSettings(false);
+				}),
+			);
 	}
 
 	// ── 분류 템플릿 ────────────────────────────────────────

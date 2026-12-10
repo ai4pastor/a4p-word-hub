@@ -32,7 +32,8 @@ import {
 	toggleYear,
 } from "./query";
 import { describeTaxonomy, findEntry } from "./taxonomy";
-import { compareFolders, compareKo, displayTitle, displayValue, isNumberedFolder } from "./text";
+import { compareFolders, compareKo, displayTitle, displayValue, isNumberedFolder, nfc } from "./text";
+import { pickNext } from "./trash-log";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, NoteRecord } from "./word-index";
@@ -116,6 +117,7 @@ export class HubUI extends Component {
 	private segEl!: HTMLElement;
 	private selEl!: HTMLElement;
 	private undoBtn!: HTMLButtonElement;
+	private restoreBtn!: HTMLButtonElement;
 	private healthBtn!: HTMLButtonElement;
 	private previewEl!: HTMLElement;
 	private preview!: PreviewPane;
@@ -137,6 +139,8 @@ export class HubUI extends Component {
 	private drag: { on: boolean; start: number; base: Set<string>; x: number; y: number; timer: number } | null = null;
 	/** 네모 칸의 mousedown이 이미 처리한 클릭 — 같은 클릭으로 두 번 바뀌지 않게 */
 	private cbHandled = false;
+	/** 되살린 노트 — 색인에 다시 잡히면 그 줄을 가리킨다(잠깐만 기다린다) */
+	private pendingCursor: { path: string; until: number } | null = null;
 
 	constructor(
 		private plugin: WordHubPlugin,
@@ -302,6 +306,11 @@ export class HubUI extends Component {
 			this.renderHealth();
 		});
 
+		// 방금 휴지통으로 옮긴 노트가 있을 때만 보인다
+		this.restoreBtn = top.createEl("button", { cls: "a4p-hub-textbtn a4p-hub-restore" });
+		this.restoreBtn.addEventListener("click", () => void this.plugin.actions.restoreTrashed());
+		this.syncRestore();
+
 		this.undoBtn = top.createEl("button", { cls: "a4p-hub-icon" });
 		setIcon(this.undoBtn, "undo-2");
 		this.undoBtn.addEventListener("click", () => void this.plugin.actions.undo());
@@ -338,6 +347,9 @@ export class HubUI extends Component {
 				rowSelector: ".a4p-hub-row",
 				openNote: (file) => this.openNote(file),
 				renderProps: (el, file) => this.renderProps(el, file),
+				canManage: (file) => this.store.inScope(nfc(file.path)),
+				renameNote: (file) => this.plugin.actions.renameNote(file.path),
+				trashNote: (file) => this.trashPaths([file.path]),
 				getZoom: () => this.session.previewZoom,
 				setZoom: (zoom) => {
 					this.session.previewZoom = zoom;
@@ -349,9 +361,11 @@ export class HubUI extends Component {
 		this.listEl.addEventListener("mousedown", (e) => this.onCheckDown(e));
 		this.listEl.addEventListener("click", (e) => this.onRowClick(e));
 		this.listEl.addEventListener("dblclick", (e) => {
+			if ((e.target as HTMLElement).closest(".a4p-hub-rowdel")) return;
 			const rec = this.rowRecord(e);
 			if (rec) this.openPath(rec.path);
 		});
+		this.listEl.addEventListener("contextmenu", (e) => this.rowMenu(e));
 		this.listEl.addEventListener("auxclick", (e) => {
 			if (e.button !== 1) return;
 			const rec = this.rowRecord(e);
@@ -453,6 +467,16 @@ export class HubUI extends Component {
 		this.result = runQuery(this.baseRecords(), compiled);
 		this.sorted = sortHits(this.result.hits, this.session.sort);
 		if (this.cursor && !this.sorted.some((r) => r.path === this.cursor)) this.cursor = null;
+		const pending = this.pendingCursor;
+		let reveal = false;
+		if (pending) {
+			if (Date.now() > pending.until) this.pendingCursor = null;
+			else if (this.sorted.some((r) => r.path === pending.path)) {
+				this.cursor = pending.path;
+				this.pendingCursor = null;
+				reveal = true;
+			}
+		}
 		if (this.selected.size > 0) {
 			// 조건이 바뀌어 목록에서 빠진 노트는 고른 것에서도 뺀다 — 안 보이는 노트를 고치지 않게
 			const shown = new Set(this.sorted.map((r) => r.path));
@@ -469,6 +493,7 @@ export class HubUI extends Component {
 		this.renderView();
 		this.railEl.scrollTop = railTop;
 		if (keepScroll) this.listEl.scrollTop = listTop;
+		if (reveal) this.cursorRow()?.scrollIntoView({ block: "nearest" });
 	}
 
 	/**
@@ -982,6 +1007,10 @@ export class HubUI extends Component {
 		} else {
 			rEl.addClass("is-none");
 		}
+		// 마우스를 올리면 줄 끝에 나타난다 — 그 줄 하나를 휴지통으로
+		const del = row.createSpan({ cls: "a4p-hub-rowdel" });
+		setIcon(del, "trash-2");
+		del.title = "이 노트를 휴지통으로 (영구 삭제 아님 · 옮긴 뒤 되살릴 수 있습니다)";
 		return row;
 	}
 
@@ -1053,6 +1082,11 @@ export class HubUI extends Component {
 			this.toggleCheck(rec.path, e.shiftKey);
 			return;
 		}
+		if ((e.target as HTMLElement).closest(".a4p-hub-rowdel")) {
+			// 두 번 누르기의 둘째 클릭은 넘긴다 — 줄이 당겨 올라와 다음 노트까지 옮기지 않게
+			if (e.detail <= 1) this.trashPaths([rec.path]);
+			return;
+		}
 		if (e.metaKey || e.ctrlKey) {
 			this.openPath(rec.path);
 			return;
@@ -1065,6 +1099,40 @@ export class HubUI extends Component {
 
 	private syncCursor(): void {
 		this.listEl.querySelectorAll<HTMLElement>(".a4p-hub-row").forEach((row) => row.toggleClass("is-cursor", row.dataset.path === this.cursor));
+	}
+
+	private cursorRow(): HTMLElement | null {
+		if (!this.cursor) return null;
+		return Array.from(this.listEl.querySelectorAll<HTMLElement>(".a4p-hub-row")).find((row) => row.dataset.path === this.cursor) ?? null;
+	}
+
+	/** 줄 우클릭 — 열기 · 이름 바꾸기 · 고르기 · 휴지통으로 */
+	private rowMenu(e: MouseEvent): void {
+		const rec = this.rowRecord(e);
+		if (!rec) return;
+		e.preventDefault();
+		this.cursor = rec.path;
+		this.syncCursor();
+		const picked = this.selected.has(rec.path);
+		const many = picked && this.selected.size > 1;
+		const menu = new Menu().setUseNativeMenu(false);
+		menu.addItem((it) => it.setTitle("새 탭으로 열기").setIcon("file-text").onClick(() => this.openPath(rec.path)));
+		menu.addItem((it) => it.setTitle("이름 바꾸기… (F2)").setIcon("pencil").onClick(() => this.plugin.actions.renameNote(rec.path)));
+		menu.addItem((it) =>
+			it
+				.setTitle(picked ? "고르기 풀기" : "고르기")
+				.setIcon("check-square")
+				.onClick(() => this.toggleCheck(rec.path, false)),
+		);
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle(many ? `고른 ${this.selected.size.toLocaleString()}개를 휴지통으로…` : "휴지통으로 (영구 삭제 아님)")
+				.setIcon("trash-2")
+				.setWarning(true)
+				.onClick(() => this.trashPaths(many ? this.selectedRecords().map((r) => r.path) : [rec.path])),
+		);
+		menu.showAtMouseEvent(e);
 	}
 
 	// ── 오른쪽: 미리보기의 속성 칸 ─────────────────────────
@@ -1255,7 +1323,7 @@ export class HubUI extends Component {
 			none.title = "고르기 풀기 (Esc)";
 			none.addEventListener("click", () => this.clearChecks());
 		}
-		el.createSpan({ cls: "a4p-hub-listhead-hint", text: `네모 칸을 끌면 여러 줄 · ${KEY.shift}+클릭은 사이를 모두` });
+		el.createSpan({ cls: "a4p-hub-listhead-hint", text: `네모 칸을 끌면 여러 줄 · ${KEY.shift}+클릭은 사이를 모두 · Delete는 휴지통으로 · F2는 이름 바꾸기` });
 		const detail = el.createSpan({ cls: "a4p-hub-clear a4p-hub-listhead-detail", text: this.session.detail ? "제목만 보기" : "폴더 · 값도 보기" });
 		detail.title = this.session.detail ? "폴더 · 값 · 태그 칸을 접고 제목을 넓게 봅니다" : "줄마다 폴더 · Outcome · D · 태그를 칸을 맞춰 함께 보입니다";
 		detail.addEventListener("click", () => {
@@ -1403,18 +1471,27 @@ export class HubUI extends Component {
 			b.title = title;
 			b.addEventListener("click", onClick);
 		};
-		// 막대에는 늘 쓰는 넷만 — 나머지와 휴지통은 「더 보기」 안에(휴지통은 맨 아래, 따로 떼어서)
+		// 막대에는 늘 쓰는 넷과 「더 보기」 — 휴지통은 오른쪽 끝에 따로 떼어서(값 고치는 단추와 붙어 있지 않게)
 		btn("값 더하기", "고른 노트에 값 · 태그를 더합니다(여러 개를 한 번에)", () => actions.bulkAdd(recs()));
 		btn("값 빼기", "고른 노트에서 값 · 태그를 뺍니다(여러 개를 한 번에)", () => actions.bulkRemove(recs()));
 		btn("값 바꾸기", "고른 노트의 값 하나를 다른 값으로 바꿉니다", () => actions.bulkReplace(recs()));
 		btn("단계 옮기기", "고른 노트의 Route를 정합니다", () => actions.bulkRoute(recs()));
 		const more = el.createEl("button", { cls: "a4p-hub-selbtn a4p-hub-selmore", text: "더 보기 ▾" });
-		more.title = "템플릿으로 분류 · 값 입히기 · 속성 고치기 · 휴지통으로";
+		more.title = "템플릿으로 분류 · 값 입히기 · 속성 고치기";
 		more.addEventListener("click", (e) => this.selMenu(e, more));
 		el.createSpan({ cls: "a4p-hub-selnote", text: "먼저 바뀔 내용을 보여 줍니다" });
+		const n = this.selected.size;
+		const trash = el.createEl("button", { cls: "a4p-hub-selbtn a4p-hub-seltrash" });
+		setIcon(trash.createSpan({ cls: "a4p-hub-seltrash-icon" }), "trash-2");
+		trash.createSpan({ text: "휴지통으로" });
+		trash.title =
+			n > 1
+				? `고른 노트 ${n.toLocaleString()}개를 휴지통으로 (Delete) — 옮기기 전에 목록을 보여 줍니다 · 영구 삭제 아님`
+				: "고른 노트를 휴지통으로 (Delete) — 영구 삭제 아님 · 옮긴 뒤 되살릴 수 있습니다";
+		trash.addEventListener("click", () => this.trashPaths(recs().map((r) => r.path)));
 	}
 
-	/** 고른 줄 막대의 「더 보기」 — 가끔 쓰는 일과, 맨 아래 따로 뗀 휴지통 */
+	/** 고른 줄 막대의 「더 보기」 — 가끔 쓰는 일 */
 	private selMenu(e: MouseEvent, anchor: HTMLElement): void {
 		const actions = this.plugin.actions;
 		const recs = () => this.selectedRecords();
@@ -1429,19 +1506,6 @@ export class HubUI extends Component {
 		}
 		menu.addItem((it) => it.setTitle("값 입히기… (기준 노트의 값을 고른 노트에)").setIcon("stamp").onClick(() => actions.imprint(recs())));
 		menu.addItem((it) => it.setTitle("속성 고치기… (author · source 같은 다른 속성)").setIcon("list-plus").onClick(() => actions.editProps(recs())));
-		menu.addSeparator();
-		menu.addItem((it) =>
-			it
-				.setTitle("휴지통으로… (영구 삭제 아님 · 옮기기 전에 목록을 보여 줍니다)")
-				.setIcon("trash-2")
-				.setWarning(true)
-				.onClick(() =>
-					actions.trashNotes(
-						recs().map((r) => r.path),
-						(gone) => this.afterTrash(gone),
-					),
-				),
-		);
 		// 키보드로 눌렀을 때(좌표 없음)는 단추 아래에 연다
 		if (e.detail === 0) {
 			const box = anchor.getBoundingClientRect();
@@ -1449,19 +1513,93 @@ export class HubUI extends Component {
 		} else menu.showAtMouseEvent(e);
 	}
 
-	/** 휴지통으로 옮긴 뒤 — 없어진 노트를 고른 줄 · 미리보기에서 걷어 낸다(목록은 색인이 바뀌며 다시 그려진다) */
-	private afterTrash(gone: string[]): void {
-		const set = new Set(gone);
-		for (const path of gone) this.selected.delete(path);
-		if (this.cursor && set.has(this.cursor)) this.cursor = null;
-		const shown = this.preview.file;
-		if (shown && set.has(shown.path)) this.preview.close();
+	/**
+	 * 노트들을 휴지통으로 — 치운 뒤에는 바로 아래의 남는 줄로 옮겨 간다
+	 * (미리보기로 읽으며 하나씩 치울 때 손이 끊기지 않게).
+	 */
+	private trashPaths(paths: string[]): void {
+		if (paths.length === 0) return;
+		// 옮기는 동안 색인이 먼저 바뀌어 가리키던 줄을 잃는다 — 차례와 가리키던 줄을 미리 적어 둔다
+		const order = this.sorted.map((r) => r.path);
+		const cursor = this.cursor;
+		this.plugin.actions.trashNotes(paths, (gone) => this.afterTrash(gone, order, cursor));
+	}
+
+	/** Delete — 고른 줄이 있으면 그 줄들, 없으면 미리보기에 보이는 노트, 그것도 없으면 가리키는 줄 */
+	private trashCurrent(): void {
+		if (this.session.view === "list" && this.selected.size > 0) {
+			this.trashPaths(this.selectedRecords().map((r) => r.path));
+			return;
+		}
+		const path = this.preview.file?.path ?? (this.session.view === "list" ? this.cursor : null);
+		if (path) this.trashPaths([path]);
+	}
+
+	/** F2 — 미리보기에 보이는 노트, 없으면 가리키는 줄의 이름 바꾸기 */
+	private renameCurrent(): void {
+		const path = this.preview.file?.path ?? (this.session.view === "list" ? this.cursor : null);
+		if (path) this.plugin.actions.renameNote(path);
+	}
+
+	/**
+	 * 휴지통으로 옮긴 뒤 — 없어진 노트를 고른 줄에서 걷고, 가리키던 줄 · 미리보기는 바로 아래 남는 줄로 넘긴다
+	 * (목록은 색인이 바뀌며 다시 그려진다).
+	 */
+	private afterTrash(gone: string[], order: string[] = [], cursorBefore: string | null = null): void {
+		if (gone.length === 0) return;
+		const set = new Set(gone.map(nfc));
+		for (const path of set) this.selected.delete(path);
+		if (this.lastChecked && set.has(this.lastChecked)) this.lastChecked = null;
+		const rowKey = this.preview.rowKey ? nfc(this.preview.rowKey) : null;
+		const from = cursorBefore && set.has(cursorBefore) ? cursorBefore : rowKey && set.has(rowKey) ? rowKey : null;
+		const next = from ? pickNext(order, set, from) : null;
+		// 옮기는 동안 다른 줄로 옮겨 갔으면 그대로 둔다
+		if (from && (!this.cursor || set.has(this.cursor))) this.cursor = next;
+		if (this.preview.isOpen) {
+			if (rowKey && set.has(rowKey)) {
+				const file = next ? this.app.vault.getAbstractFileByPath(next) : null;
+				if (file instanceof TFile) this.preview.open(file, null);
+				else this.preview.close();
+			} else this.preview.forget(new Set([...gone, ...set]));
+		}
 		this.syncChecks();
+		this.syncCursor();
 		this.renderSel();
+		// 단추를 눌러 옮겼으면 그 단추가 사라지며 키 입력이 길을 잃는다 — 목록으로 돌려 화살표 · Delete가 이어지게
+		const active = document.activeElement;
+		if (!active || active === document.body || !this.rootEl.contains(active)) this.listEl.focus({ preventScroll: true });
+	}
+
+	/** 되살린 뒤 — 색인에 다시 잡히면 그 줄을 가리킨다 */
+	afterRestore(back: string[]): void {
+		if (back.length === 0) return;
+		this.pendingCursor = { path: nfc(back[0]), until: Date.now() + 6000 };
+	}
+
+	/** 노트의 이름이 바뀌었을 때 — 가리키는 줄 · 고른 줄 · 미리보기가 새 경로를 따라간다(경로는 NFC로 받는다) */
+	onRenamed(oldPath: string, newPath: string): void {
+		if (this.cursor === oldPath) this.cursor = newPath;
+		if (this.lastChecked === oldPath) this.lastChecked = newPath;
+		if (this.selected.delete(oldPath)) this.selected.add(newPath);
+		this.preview?.renamed(oldPath, newPath);
+	}
+
+	/** 위쪽 「되살리기」 단추 — 방금 휴지통으로 옮긴 노트가 있을 때만 보인다 */
+	syncRestore(): void {
+		const btn = this.restoreBtn;
+		if (!btn) return;
+		const n = this.plugin.actions.restorable;
+		btn.toggle(n > 0);
+		if (n === 0) return;
+		btn.empty();
+		setIcon(btn.createSpan({ cls: "a4p-hub-restore-icon" }), "archive-restore");
+		btn.createSpan({ text: `되살리기 ${n.toLocaleString()}` });
+		btn.title = `방금 휴지통으로 옮긴 노트 ${n.toLocaleString()}개를 제자리에 되살립니다`;
 	}
 
 	/** 되돌리기 단추 — 되돌릴 작업이 있을 때만 켠다 */
 	async syncUndo(): Promise<void> {
+		this.syncRestore();
 		const last = await this.plugin.writer.last();
 		if (!this.undoBtn) return;
 		this.undoBtn.disabled = !last;
@@ -1845,6 +1983,19 @@ export class HubUI extends Component {
 			if (this.session.view !== "list") return;
 			e.preventDefault();
 			this.move(e.key === "ArrowDown" ? 1 : -1);
+			return;
+		}
+		// Delete(맥은 ⌘⌫도) — 휴지통으로. 찾기 칸에 글자가 있으면 글자 지우기가 먼저다
+		const delKey = e.key === "Delete" || (e.key === "Backspace" && (e.metaKey || e.ctrlKey));
+		if (delKey && !e.altKey && !(inInput && this.inputEl.value)) {
+			e.preventDefault();
+			// 누르고 있어도 한 번만 — 줄줄이 옮기지 않게
+			if (!e.repeat) this.trashCurrent();
+			return;
+		}
+		if (e.key === "F2") {
+			e.preventDefault();
+			if (!e.repeat) this.renameCurrent();
 			return;
 		}
 		if (e.key === " " && !inInput && !(target instanceof HTMLButtonElement) && this.session.view === "list" && this.cursor) {

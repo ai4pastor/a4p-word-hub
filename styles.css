@@ -2271,3 +2271,197 @@ body.is-mobile .a4p-hub-cb {
 .a4p-hub-co .a4p-hub-chip-label {
 	color: var(--text-muted);
 }
+
+/* ── 노트 관리: 휴지통으로 · 되살리기 · 이름 바꾸기 ──
+   휴지통 단추는 값 고치는 단추와 붙어 있지 않게 막대 오른쪽 끝에 둔다. 색은 글자에만(눌러야 진해진다). */
+
+.a4p-hub button.a4p-hub-seltrash {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin-left: auto;
+	color: var(--text-error);
+}
+
+.a4p-hub button.a4p-hub-seltrash:hover {
+	background: var(--background-modifier-error);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-seltrash-icon,
+.a4p-hub-restore-icon {
+	display: inline-flex;
+}
+
+.a4p-hub-seltrash-icon .svg-icon,
+.a4p-hub-restore-icon .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.a4p-hub button.a4p-hub-restore {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: 1px solid hsla(var(--interactive-accent-hsl), 0.6);
+	color: var(--text-accent);
+	white-space: nowrap;
+}
+
+/* 줄 끝의 휴지통 — 마우스를 올린 줄에만. 칸 나눔 밖에 띄워 칸이 밀리지 않는다 */
+.a4p-hub-row {
+	position: relative;
+}
+
+.a4p-hub-rowdel {
+	position: absolute;
+	top: 50%;
+	right: 8px;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 24px;
+	transform: translateY(-50%);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-primary);
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.a4p-hub-rowdel .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.a4p-hub-row:hover .a4p-hub-rowdel {
+	display: flex;
+}
+
+.a4p-hub-rowdel:hover {
+	border-color: var(--text-error);
+	background: var(--background-modifier-error);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub.is-dragsel .a4p-hub-rowdel {
+	display: none;
+}
+
+/* 손가락으로는 「올리기」가 없다 — 폰에서는 고른 줄 막대와 미리보기의 단추로 옮긴다 */
+@media (hover: none) {
+	.a4p-hub-row:hover .a4p-hub-rowdel {
+		display: none;
+	}
+}
+
+body.is-mobile .a4p-hub-row:hover .a4p-hub-rowdel {
+	display: none;
+}
+
+/* 미리보기 머리줄: 이름 바꾸기 · 휴지통 */
+.a4p-hub button.a4p-hub-pv-iconbtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	padding: 0;
+	color: var(--text-muted);
+}
+
+.a4p-hub button.a4p-hub-pv-iconbtn .svg-icon {
+	width: 15px;
+	height: 15px;
+}
+
+.a4p-hub button.a4p-hub-pv-iconbtn:hover {
+	color: var(--text-normal);
+}
+
+.a4p-hub button.a4p-hub-pv-trash:hover {
+	background: var(--background-modifier-error);
+	color: var(--text-on-accent);
+}
+
+.a4p-hub-pv-title.is-renamable {
+	cursor: text;
+}
+
+.a4p-hub-pv-title.is-renamable:hover {
+	text-decoration: underline dotted;
+	text-underline-offset: 3px;
+}
+
+/* 휴지통 창: 줄마다 네모 — 풀면 그 노트는 남긴다 */
+.a4p-hub-trash-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 14px;
+	margin-top: 10px;
+}
+
+.a4p-hub-trash-tools .a4p-hub-clear.is-off {
+	color: var(--text-faint);
+	pointer-events: none;
+}
+
+.a4p-hub-trash-hint {
+	margin-left: auto;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-trash-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	cursor: pointer;
+}
+
+.a4p-hub-trash-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-trash-row .a4p-hub-cb {
+	flex-shrink: 0;
+	opacity: 1;
+}
+
+.a4p-hub-trash-row.is-checked .a4p-hub-cb {
+	border-color: var(--interactive-accent);
+	background: var(--interactive-accent);
+	box-shadow: inset 0 0 0 2px var(--background-primary);
+}
+
+.a4p-hub-trash-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.a4p-hub-trash-row:not(.is-checked) .a4p-hub-trash-text {
+	opacity: 0.5;
+}
+
+.a4p-hub-trash-row:not(.is-checked) .a4p-hub-bulk-name {
+	text-decoration: line-through;
+}
+
+/* 옮긴 뒤 알림의 「되살리기」 단추 */
+.notice button.a4p-hub-notice-btn {
+	margin-left: 12px;
+	cursor: pointer;
+}
+
+/* 목록 위 한 줄: 안내 글이 길어도 「N개 고름」 · 「풀기」가 두 줄로 접히지 않게 — 줄어드는 것은 안내 글 */
+.a4p-hub-listhead-label,
+.a4p-hub-listhead .a4p-hub-clear {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.a4p-hub-listhead-hint {
+	flex: 0 1 auto;
+	min-width: 0;
+}

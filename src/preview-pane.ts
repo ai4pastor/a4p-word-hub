@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, TFile } from "obsidian";
+import { App, Component, MarkdownRenderer, setIcon, TFile } from "obsidian";
 
 /**
  * 오른쪽 미리보기 — 노트 줄을 누르면 창을 떠나지 않고 내용을 본다.
@@ -24,6 +24,10 @@ export interface PreviewHost {
 	/** 본문 글자 크기 배율(1 = 옵시디언의 본문 크기) — 읽기 · 바꾸기. 없으면 크기 단추를 만들지 않는다 */
 	getZoom?(): number;
 	setZoom?(zoom: number): void;
+	/** 이 노트를 허브에서 관리(이름 바꾸기 · 휴지통으로)할 수 있는가 — 값 노트 · 빼고 볼 폴더의 노트는 아니다 */
+	canManage?(file: TFile): boolean;
+	renameNote?(file: TFile): void;
+	trashNote?(file: TFile): void;
 }
 
 /** 본문 글자 크기 배율의 범위와 한 번에 바뀌는 폭 */
@@ -62,6 +66,7 @@ export class PreviewPane extends Component {
 	private renderToken = 0;
 	private scrollBefore = 0;
 	private propsEl: HTMLElement | null = null;
+	private titleEl: HTMLElement | null = null;
 
 	constructor(private host: PreviewHost) {
 		super();
@@ -121,6 +126,7 @@ export class PreviewPane extends Component {
 		this.current = null;
 		this.stack = [];
 		this.propsEl = null;
+		this.titleEl = null;
 		if (this.renderChild) {
 			this.removeChild(this.renderChild);
 			this.renderChild = null;
@@ -160,6 +166,34 @@ export class PreviewPane extends Component {
 		apply(getZoom(), false);
 	}
 
+	/**
+	 * 노트 이름이 바뀌었을 때 — 들고 있던 줄 경로를 새 경로로 맞추고 머리줄의 이름을 다시 적는다
+	 * (본문은 다시 그리지 않는다 — 읽던 자리가 남게).
+	 */
+	renamed(oldPath: string, newPath: string): void {
+		const fix = (s: Shown) => {
+			if (s.rowKey.normalize("NFC") === oldPath) s.rowKey = newPath;
+		};
+		this.stack.forEach(fix);
+		if (!this.current) return;
+		fix(this.current);
+		if (this.titleEl && this.current.file.path.normalize("NFC") === newPath) {
+			this.titleEl.setText(this.current.file.basename);
+			this.titleEl.title = this.titleEl.hasClass("is-renamable") ? `${this.current.file.path}\n두 번 누르면 이름 바꾸기 (F2)` : this.current.file.path;
+		}
+		this.syncActive();
+	}
+
+	/**
+	 * 없어진 노트(휴지통으로 옮긴 것)를 따라온 길에서 걷어 낸다.
+	 * 지금 보던 노트가 없어졌으면 그 전 노트로 물러나고, 물러날 곳이 없으면 닫는다.
+	 */
+	forget(gone: ReadonlySet<string>): void {
+		if (!this.current) return;
+		this.stack = this.stack.filter((s) => !gone.has(s.file.path));
+		if (gone.has(this.current.file.path)) this.back();
+	}
+
 	/** 속성만 바뀌었을 때 — 본문은 그대로 두고 속성 칸만 다시 그린다 */
 	refreshProps(): void {
 		if (!this.current || !this.propsEl) return;
@@ -189,10 +223,29 @@ export class PreviewPane extends Component {
 		backBtn.title = this.stack.length > 0 ? "이전 미리보기로 (Esc)" : "미리보기 닫기 (Esc)";
 		backBtn.tabIndex = -1;
 		backBtn.addEventListener("click", () => this.back());
-		const titleEl = header.createSpan({ cls: "a4p-hub-pv-title", text: p.file.basename });
+		const manage = !!this.host.canManage?.(p.file);
+		const titleEl = (this.titleEl = header.createSpan({ cls: "a4p-hub-pv-title", text: p.file.basename }));
 		titleEl.title = p.file.path;
+		if (manage && this.host.renameNote) {
+			// 제목을 두 번 누르면 이름 바꾸기 — 한 번 누르는 것은 글자를 긁을 때와 헷갈린다
+			titleEl.addClass("is-renamable");
+			titleEl.title = `${p.file.path}\n두 번 누르면 이름 바꾸기 (F2)`;
+			titleEl.addEventListener("dblclick", () => this.host.renameNote?.(p.file));
+		}
 		const actions = header.createDiv({ cls: "a4p-hub-pv-actions" });
 		this.zoomButtons(actions);
+		if (manage) {
+			const icon = (name: string, cls: string, title: string, onClick: () => void) => {
+				const b = actions.createEl("button", { cls: `a4p-hub-pv-btn a4p-hub-pv-iconbtn ${cls}` });
+				setIcon(b, name);
+				b.title = title;
+				b.setAttribute("aria-label", title);
+				b.tabIndex = -1;
+				b.addEventListener("click", onClick);
+			};
+			if (this.host.renameNote) icon("pencil", "a4p-hub-pv-rename", "노트 이름 바꾸기 (F2)", () => this.host.renameNote?.(p.file));
+			if (this.host.trashNote) icon("trash-2", "a4p-hub-pv-trash", "이 노트를 휴지통으로 (Delete) — 영구 삭제 아님", () => this.host.trashNote?.(p.file));
+		}
 		const openBtn = actions.createEl("button", { cls: "a4p-hub-pv-btn mod-cta", text: "열기" });
 		openBtn.title = "새 탭으로 열기 (Enter)";
 		openBtn.addEventListener("click", () => this.host.openNote(p.file));

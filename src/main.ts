@@ -100,6 +100,8 @@ export default class WordHubPlugin extends Plugin {
 	private onVaultRename(file: TAbstractFile, oldPath: string): void {
 		const changed = renameInSettings(this.settings, oldPath, file.path, file instanceof TFolder);
 		this.writer.onRename(nfc(oldPath), nfc(file.path));
+		// 화면이 들고 있는 경로(가리키는 줄 · 고른 줄 · 미리보기)도 따라간다 — 색인이 바뀌기 전에
+		if (file instanceof TFile) for (const ui of this.uis) ui.onRenamed(nfc(oldPath), nfc(file.path));
 		if (changed) void this.writeSettings();
 	}
 
@@ -112,7 +114,7 @@ export default class WordHubPlugin extends Plugin {
 	 */
 	async onExternalSettingsChange(): Promise<void> {
 		const next = normalizeSettings(await this.loadData());
-		const config = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dName, s.rules, s.lockValues, s.classifyTemplate, s.dashboardNote, s.savedViews]);
+		const config = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dName, s.rules, s.lockValues, s.quickTrash, s.classifyTemplate, s.dashboardNote, s.savedViews]);
 		const index = (s: HubSettings) => JSON.stringify([s.pkmFolder, s.excludeFolders, s.props, s.dashboardNote]);
 		const before = this.settings;
 		if (config(before) === config(next)) return;

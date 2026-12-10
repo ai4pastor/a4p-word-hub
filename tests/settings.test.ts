@@ -44,12 +44,19 @@ describe("설정에 적힌 경로가 이름 바꾸기를 따라간다", () => {
 });
 
 describe("저장된 설정 읽기", () => {
+	it("노트 하나 바로 휴지통으로 — 끈 것만 꺼진다(예전 설정 파일에는 이 값이 없다)", () => {
+		expect(normalizeSettings({ quickTrash: false }).quickTrash).toBe(false);
+		expect(normalizeSettings({ quickTrash: "no" }).quickTrash).toBe(true);
+		expect(normalizeSettings({ pkmFolder: "값" }).quickTrash).toBe(true);
+	});
+
 	it("비었거나 엉뚱한 값은 기본값으로", () => {
 		for (const raw of [null, undefined, 3, "글자", [], {}]) {
 			const s = normalizeSettings(raw);
 			expect(s.pkmFolder).toBe("");
 			expect(s.props).toEqual(DEFAULT_SETTINGS.props);
 			expect(s.lockValues).toBe(false);
+			expect(s.quickTrash).toBe(true);
 			expect(s.ui.view).toBe("list");
 		}
 	});

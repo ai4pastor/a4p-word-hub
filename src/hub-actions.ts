@@ -10,6 +10,7 @@ import { badNameChar, NameModal } from "./name-modal";
 import { ListPicker, PickItem, TagPicker } from "./picker";
 import { nearest } from "./similar";
 import { findEntry, folderAxis, markerAxis } from "./taxonomy";
+import { noteNameProblem, TrashedNote, TrashLog } from "./trash-log";
 import { TrashItem, TrashModal } from "./trash-modal";
 import { isUnder, nfc, parentOf, stripVariation } from "./text";
 import { AXES, AXIS_WORD, AxisId, DEFAULT_MARKERS, ValueEntry } from "./types";
@@ -358,13 +359,22 @@ export class HubActions {
 
 	// ── 노트를 휴지통으로 ──────────────────────────────────
 
+	/** 이번에 휴지통으로 옮긴 노트의 기억 — 「되살리기」에 쓴다(허브를 켜 둔 동안만, 파일로 남기지 않는다) */
+	readonly trashLog = new TrashLog();
+
+	/** 지금 되살릴 수 있는 노트 수(가장 나중에 옮긴 묶음) */
+	get restorable(): number {
+		return this.trashLog.count;
+	}
+
 	/**
-	 * 고른 노트를 휴지통으로 — 무엇이 옮겨지는지 먼저 보여 주고, 확인하면 옮긴다.
+	 * 고른 노트를 휴지통으로. 여러 노트면 무엇이 옮겨지는지 먼저 보여 주고(창 안에서 남길 노트를 뺄 수 있다),
+	 * 노트 하나는 설정 「노트 하나는 바로 휴지통으로」가 켜져 있으면 묻지 않고 옮긴다 — 어느 쪽이든 옮긴 뒤 「되살리기」로 되돌린다.
 	 * 영구 삭제는 하지 않는다: 옵시디언 설정(파일 및 링크 → 삭제된 파일)이 「볼트의 .trash 폴더」면 거기로,
 	 * 그 밖에는(「영구 삭제」로 되어 있어도) 시스템 휴지통으로. 시스템 휴지통을 못 쓰는 기기에서는 옵시디언이 .trash로 옮긴다.
 	 * PKM 폴더의 값 노트 · 빼고 보는 폴더의 노트는 옮기지 않는다.
 	 */
-	trashNotes(paths: string[], onDone?: (gone: string[]) => void): void {
+	trashNotes(paths: string[], onDone?: (gone: string[]) => void, opts: { confirm?: boolean } = {}): void {
 		if (this.blocked()) return;
 		if (this.plugin.classifying || this.plugin.runner.isRunning || this.trashing) {
 			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
@@ -393,33 +403,50 @@ export class HubActions {
 		const config = (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.("trashOption");
 		const system = config !== "local";
 		const where = system ? "시스템 휴지통 (쓸 수 없는 기기에서는 볼트의 .trash 폴더)" : "볼트의 .trash 폴더";
-		new TrashModal(this.app, items, where, async () => {
+		const run = async (chosen: TFile[]): Promise<void> => {
 			if (this.blocked()) return;
 			// 창이 떠 있는 동안 설정이나 폴더가 바뀌었을 수 있다 — 옮기는 순간에 한 번 더 가려낸다
-			const still = files.filter((f) => this.app.vault.getAbstractFileByPath(f.path) === f && this.plugin.store.inScope(nfc(f.path)));
-			const gone = await this.moveToTrash(still, system);
+			const still = chosen.filter((f) => this.app.vault.getAbstractFileByPath(f.path) === f && this.plugin.store.inScope(nfc(f.path)));
+			const cut = still.reduce((n, f) => n + (linkedFrom.get(f.path) ? 1 : 0), 0);
+			const gone = await this.moveToTrash(still, system, cut);
 			onDone?.(gone);
-		}).open();
+		};
+		// 노트 하나는 묻지 않고 바로 — 읽으면서 하나씩 치울 때 창이 매번 뜨지 않게(옮긴 뒤 「되살리기」가 있다)
+		if (files.length === 1 && this.plugin.settings.quickTrash && !opts.confirm) {
+			void run(files);
+			return;
+		}
+		new TrashModal(this.app, items, where, run).open();
 	}
 
 	private trashing = false;
 
-	private async moveToTrash(files: TFile[], system: boolean): Promise<string[]> {
+	private async moveToTrash(files: TFile[], system: boolean, linked = 0): Promise<string[]> {
 		if (this.trashing) return [];
 		this.trashing = true;
 		const gone: string[] = [];
+		const kept: TrashedNote[] = [];
 		let failed = 0;
 		const total = files.length;
 		const progress = total >= 25 ? new Notice(`휴지통으로 옮기는 중… 0 / ${total}`, 0) : null;
 		try {
 			for (let i = 0; i < total; i++) {
 				const file = files[i];
+				const path = file.path;
+				// 되살릴 수 있게 옮기기 직전의 글과 날짜를 적어 둔다(못 읽은 노트는 휴지통에서만 꺼낼 수 있다)
+				let note: TrashedNote | null = null;
+				try {
+					note = { path, data: await this.app.vault.read(file), ctime: file.stat.ctime, mtime: file.stat.mtime };
+				} catch (e) {
+					console.error("A4P WORD 허브: 옮기기 전에 노트를 읽지 못했습니다", path, e);
+				}
 				try {
 					// vault.trash는 영구 삭제하지 않는다(시스템 휴지통 → 안 되면 .trash)
 					await this.app.vault.trash(file, system);
-					gone.push(file.path);
+					gone.push(path);
+					if (note) kept.push(note);
 				} catch (e) {
-					console.error("A4P WORD 허브: 휴지통으로 옮기지 못했습니다", file.path, e);
+					console.error("A4P WORD 허브: 휴지통으로 옮기지 못했습니다", path, e);
 					failed++;
 				}
 				if (progress && (i % 10 === 9 || i === total - 1)) progress.setMessage(`휴지통으로 옮기는 중… ${i + 1} / ${total}`);
@@ -428,10 +455,149 @@ export class HubActions {
 			progress?.hide();
 			this.trashing = false;
 		}
-		const parts = [`노트 ${gone.length.toLocaleString()}개를 휴지통으로 옮겼습니다`];
-		if (failed > 0) parts.push(`${failed}개는 옮기지 못했습니다`);
-		this.plugin.notice(`${parts.join(" · ")} — 되살리려면 휴지통에서 꺼내세요`);
+		const canRestore = this.trashLog.push(kept) ? kept.length : 0;
+		this.plugin.touchUndo();
+		if (gone.length === 0 && failed === 0) return gone;
+		const name = gone.length === 1 ? `「${gone[0].slice(gone[0].lastIndexOf("/") + 1).replace(/\.md$/i, "")}」` : `노트 ${gone.length.toLocaleString()}개`;
+		const parts = [gone.length > 0 ? `${name}를 휴지통으로 옮겼습니다` : "휴지통으로 옮기지 못했습니다"];
+		if (failed > 0 && gone.length > 0) parts.push(`${failed.toLocaleString()}개는 옮기지 못했습니다`);
+		if (linked > 0) parts.push(`다른 노트가 링크하던 노트 ${linked.toLocaleString()}개`);
+		if (canRestore > 0 && canRestore < gone.length) parts.push(`${canRestore.toLocaleString()}개만 되살릴 수 있습니다`);
+		this.trashNotice(parts.join(" · "), canRestore);
 		return gone;
+	}
+
+	/** 옮긴 뒤 알림 — 되살릴 수 있으면 「되살리기」 단추를 함께 */
+	private trashNotice(text: string, canRestore: number): void {
+		if (canRestore === 0) {
+			this.plugin.notice(`${text} — 되살리려면 휴지통에서 꺼내세요`);
+			return;
+		}
+		const frag = createFragment();
+		frag.createSpan({ text });
+		const btn = frag.createEl("button", { cls: "a4p-hub-notice-btn", text: "되살리기" });
+		const notice = new Notice(frag, 10000);
+		btn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			notice.hide();
+			void this.restoreTrashed();
+		});
+	}
+
+	/**
+	 * 방금 휴지통으로 옮긴 묶음을 제자리에 되살린다 — 적어 둔 글 · 날짜로 같은 경로에 다시 만든다.
+	 * 휴지통에 든 파일은 건드리지 않는다(사본이 남는다). 그 자리에 그새 다른 노트가 생겼으면 덮어쓰지 않고 건너뛴다.
+	 */
+	async restoreTrashed(): Promise<string[]> {
+		const batch = this.trashLog.last();
+		if (!batch) {
+			this.plugin.notice("되살릴 노트가 없습니다 — 옵시디언을 껐다 켠 뒤라면 휴지통에서 꺼내 주세요.");
+			return [];
+		}
+		if (this.trashing || this.plugin.writer.isBusy) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다 — 끝난 뒤 다시 해 주세요.");
+			return [];
+		}
+		this.trashing = true;
+		const back: string[] = [];
+		const left: TrashedNote[] = [];
+		let taken = 0;
+		try {
+			for (const note of batch.notes) {
+				if (this.app.vault.getAbstractFileByPath(note.path)) {
+					taken++;
+					continue;
+				}
+				try {
+					await this.ensureFolder(parentOf(note.path));
+					await this.app.vault.create(note.path, note.data, { ctime: note.ctime, mtime: note.mtime });
+					back.push(note.path);
+				} catch (e) {
+					console.error("A4P WORD 허브: 노트를 되살리지 못했습니다", note.path, e);
+					left.push(note);
+				}
+			}
+		} finally {
+			this.trashing = false;
+		}
+		this.trashLog.settle(left);
+		const parts = [back.length > 0 ? `노트 ${back.length.toLocaleString()}개를 제자리에 되살렸습니다` : "되살린 노트가 없습니다"];
+		if (taken > 0) parts.push(`${taken.toLocaleString()}개는 그 자리에 이미 노트가 있어 건너뛰었습니다`);
+		if (left.length > 0) parts.push(`${left.length.toLocaleString()}개는 되살리지 못했습니다 — 「되살리기」를 한 번 더 누르거나 휴지통에서 꺼내 주세요`);
+		this.plugin.notice(parts.join(" · "));
+		this.plugin.touchUndo();
+		for (const ui of this.plugin.uis) ui.afterRestore(back);
+		return back;
+	}
+
+	/** 되살릴 노트가 들어 있던 폴더가 그새 없어졌으면 다시 만든다(위 폴더부터 차례로) */
+	private async ensureFolder(folder: string): Promise<void> {
+		if (!folder) return;
+		let path = "";
+		for (const part of folder.split("/")) {
+			path = path ? `${path}/${part}` : part;
+			if (!this.app.vault.getAbstractFileByPath(path)) await this.app.vault.createFolder(path);
+		}
+	}
+
+	// ── 노트 이름 바꾸기 ───────────────────────────────────
+
+	/**
+	 * 노트 이름 바꾸기 — 같은 폴더 안에서 이름만. 이 노트를 가리키는 링크는 옵시디언이 설정에 따라 함께 고친다.
+	 * PKM 폴더의 값 노트 · 빼고 보는 폴더의 노트는 여기서 바꾸지 않는다(값 이름은 값 줄의 차림표에서).
+	 */
+	renameNote(path: string, onDone?: (newPath: string) => void): void {
+		if (this.blocked()) return;
+		if (this.plugin.classifying || this.plugin.runner.isRunning || this.trashing) {
+			this.plugin.notice("앞의 작업이 아직 끝나지 않았습니다.");
+			return;
+		}
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) {
+			this.plugin.notice("노트를 찾지 못했습니다.");
+			return;
+		}
+		if (!this.plugin.store.inScope(nfc(file.path))) {
+			this.plugin.notice("PKM 폴더의 값 노트와 빼고 보는 폴더의 노트는 여기서 이름을 바꾸지 않습니다 — 값 이름은 왼쪽 값 줄의 차림표에서 바꿉니다.");
+			return;
+		}
+		const folder = parentOf(file.path);
+		const ext = file.extension;
+		const before = nfc(file.basename);
+		const target = (name: string): string => (folder ? `${folder}/${name}.${ext}` : `${name}.${ext}`);
+		// 같은 폴더에 같은 이름이 있는가 — 대소문자만 다른 이름도 겹치는 것으로 본다(macOS · 윈도우)
+		const taken = (name: string): boolean => {
+			const want = nfc(`${name}.${ext}`).toLowerCase();
+			return (file.parent?.children ?? []).some((c) => c !== file && nfc(c.name).toLowerCase() === want);
+		};
+		let links = 0;
+		const resolved = this.app.metadataCache.resolvedLinks;
+		for (const source in resolved) if (source !== file.path && resolved[source][file.path]) links++;
+		new NameModal(this.app, {
+			title: "노트 이름 바꾸기",
+			lines: [
+				`폴더: ${folder || "볼트 맨 위"}`,
+				links > 0
+					? `이 노트를 링크하는 노트 ${links.toLocaleString()}개 — 링크는 옵시디언 설정(내부 링크 자동 갱신)에 따라 함께 바뀝니다.`
+					: "이 노트를 링크하는 노트는 없습니다.",
+				"이름 바꾸기는 「되돌리기」 목록에 들어가지 않습니다 — 다시 바꾸려면 이름을 한 번 더 바꾸면 됩니다.",
+			],
+			initial: before,
+			cta: "이름 바꾸기",
+			validate: (name) => noteNameProblem(name, before) ?? (taken(name) ? "같은 폴더에 같은 이름의 노트가 있습니다" : null),
+			onSubmit: async (name) => {
+				if (this.blocked()) return;
+				try {
+					await this.app.fileManager.renameFile(file, target(name));
+				} catch (e) {
+					console.error("A4P WORD 허브: 노트 이름을 바꾸지 못했습니다", e);
+					this.plugin.notice("이름을 바꾸지 못했습니다. 같은 이름의 파일이 있는지 확인해 주세요.");
+					return;
+				}
+				this.plugin.notice(`이름을 바꿨습니다: ${before} → ${name}`);
+				onDone?.(file.path);
+			},
+		}).open();
 	}
 
 	// ── 템플릿으로 분류 ────────────────────────────────────

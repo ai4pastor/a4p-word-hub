@@ -1,4 +1,4 @@
-// 고른 줄 막대(넷 + 더 보기) · 값 줄 우클릭 차림표 · 스페이스로 줄 고르기 · 큰 창 밖 창의 축 색
+// 고른 줄 막대(넷 + 더 보기 + 휴지통) · 값 줄 우클릭 차림표 · 스페이스로 줄 고르기 · 큰 창 밖 창의 축 색
 (async () => {
 	const { plugin, check, waitFor, sleep } = H;
 	if (!(await H.ready(["분류 B 값 있음"]))) return H.done();
@@ -23,18 +23,17 @@
 		await sleep(100);
 		const bar = modal.querySelector(".a4p-hub-selbar");
 		const buttons = Array.from(bar.querySelectorAll("button")).map((b) => b.textContent);
-		check("막대에는 늘 쓰는 넷과 「더 보기」만", JSON.stringify(buttons) === JSON.stringify(["값 더하기", "값 빼기", "값 바꾸기", "단계 옮기기", "더 보기 ▾"]), buttons);
-		check("막대에 휴지통 단추가 없다", !bar.textContent.includes("휴지통"), bar.textContent);
+		check("막대에는 늘 쓰는 넷 · 「더 보기」 · 오른쪽 끝의 휴지통", JSON.stringify(buttons) === JSON.stringify(["값 더하기", "값 빼기", "값 바꾸기", "단계 옮기기", "더 보기 ▾", "휴지통으로"]), buttons);
+		const trashBtn = bar.querySelector(".a4p-hub-seltrash");
+		check("휴지통 단추는 막대 맨 끝에 따로 떨어져 있다", trashBtn && bar.lastElementChild === trashBtn && trashBtn.title.includes("영구 삭제 아님") && trashBtn.title.includes("목록을 보여"), trashBtn?.title);
 
 		bar.querySelector(".a4p-hub-selmore").click();
 		const menu = await waitFor(() => document.querySelector(".menu"), 3000);
 		if (check("「더 보기」를 누르면 차림표가 뜬다", menu)) {
 			const items = Array.from(menu.querySelectorAll(".menu-item:not(.is-label)")).filter((i) => i.querySelector(".menu-item-title"));
 			const titles = items.map((i) => i.querySelector(".menu-item-title").textContent);
-			check("차림표: 분류 · 값 입히기 · 속성 고치기 · 휴지통", ["템플릿으로 분류", "값 입히기", "속성 고치기", "휴지통으로"].every((t) => titles.some((x) => x.includes(t))), titles);
-			check("휴지통은 맨 아래", titles[titles.length - 1].includes("휴지통으로"), titles);
-			check("휴지통 항목은 경고 색", items[items.length - 1].classList.contains("is-warning"), items[items.length - 1].className);
-			check("휴지통 항목 앞에 구분선", !!menu.querySelector(".menu-separator"));
+			check("차림표: 분류 · 값 입히기 · 속성 고치기", ["템플릿으로 분류", "값 입히기", "속성 고치기"].every((t) => titles.some((x) => x.includes(t))), titles);
+			check("휴지통은 차림표가 아니라 막대에 있다", !titles.some((t) => t.includes("휴지통")), titles);
 		}
 		await closeMenu();
 

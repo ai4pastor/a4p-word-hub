@@ -55,7 +55,7 @@ const H = (() => {
 		},
 		/** 허브가 띄운 작은 창들을 닫는다(쓰지 않고 닫기) — 확인이 중간에 멈춰도 창이 남지 않게 */
 		async closeModals() {
-			const sel = ".modal.a4p-hub-multi, .modal.a4p-hub-propmodal, .modal.a4p-hub-trash, .modal.a4p-hub-classify, .modal.a4p-hub-bulk";
+			const sel = ".modal.a4p-hub-multi, .modal.a4p-hub-propmodal, .modal.a4p-hub-trash, .modal.a4p-hub-classify, .modal.a4p-hub-bulk, .modal.a4p-hub-name";
 			for (let i = 0; i < 8 && document.querySelector(sel); i++) {
 				const m = document.querySelector(sel);
 				if (m.classList.contains("a4p-hub-classify")) plugin.classifying?.abort();
