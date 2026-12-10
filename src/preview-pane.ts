@@ -1,4 +1,5 @@
-import { App, Component, MarkdownRenderer, setIcon, TFile } from "obsidian";
+import { App, Component, MarkdownRenderer, Notice, Platform, setIcon, TFile } from "obsidian";
+import { eolOf, joinNote, splitNote, withEol } from "./note-body";
 
 /**
  * 오른쪽 미리보기 — 노트 줄을 누르면 창을 떠나지 않고 내용을 본다.
@@ -28,6 +29,32 @@ export interface PreviewHost {
 	canManage?(file: TFile): boolean;
 	renameNote?(file: TFile): void;
 	trashNote?(file: TFile): void;
+	/** 지금은 본문을 고치면 안 되는 까닭(다른 쓰기가 도는 중 등) — 괜찮으면 null. 없으면 「고치기」를 만들지 않는다 */
+	editBlocked?(): string | null;
+}
+
+const MOD = Platform.isMacOS ? "⌘" : "Ctrl";
+
+/** 본문을 고치는 중의 상태 */
+interface EditState {
+	file: TFile;
+	/** 고치기 시작할 때의 본문(파일 그대로) — 저장할 때 그새 바뀌었는지 견준다 */
+	base: string;
+	eol: "\r\n" | "\n";
+	ta: HTMLTextAreaElement;
+	boxEl: HTMLElement;
+	/** 머리줄의 취소 · 저장 */
+	barEl: HTMLElement;
+	/** 묻는 줄(저장하지 않고 떠날 때 · 그새 바뀌었을 때) */
+	askEl: HTMLElement;
+	saveBtn: HTMLButtonElement;
+	saving: boolean;
+}
+
+/** 스크롤 칸에서 지금 자리의 비율(0 ~ 1) — 미리보기와 글상자를 오갈 때 읽던 자리를 비슷하게 맞춘다 */
+function scrollRatio(el: HTMLElement): number {
+	const max = el.scrollHeight - el.clientHeight;
+	return max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0;
 }
 
 /** 본문 글자 크기 배율의 범위와 한 번에 바뀌는 폭 */
@@ -67,6 +94,7 @@ export class PreviewPane extends Component {
 	private scrollBefore = 0;
 	private propsEl: HTMLElement | null = null;
 	private titleEl: HTMLElement | null = null;
+	private edit: EditState | null = null;
 
 	constructor(private host: PreviewHost) {
 		super();
@@ -74,6 +102,7 @@ export class PreviewPane extends Component {
 
 	onunload(): void {
 		this.renderToken++;
+		this.edit = null;
 		this.current = null;
 		this.stack = [];
 	}
@@ -108,18 +137,28 @@ export class PreviewPane extends Component {
 
 	/** 목록 줄을 눌렀을 때 — 따라간 링크 기록은 비운다 */
 	open(file: TFile, anchor: HTMLElement | null = null): void {
-		this.stack = [];
-		void this.show({ file, rowKey: file.path }, anchor);
+		this.leave(() => {
+			this.stack = [];
+			void this.show({ file, rowKey: file.path }, anchor);
+		});
 	}
 
-	/** 한 단계 뒤로 — 따라간 링크가 있으면 그 전 노트로, 없으면 닫는다 */
+	/** 한 단계 뒤로 — 고치는 중이면 미리보기로, 따라간 링크가 있으면 그 전 노트로, 없으면 닫는다 */
 	back(): void {
+		if (this.edit) {
+			this.leave(() => undefined);
+			return;
+		}
 		const prev = this.stack.pop();
 		if (prev) void this.show(prev);
 		else this.close();
 	}
 
 	close(): void {
+		this.leave(() => this.shut());
+	}
+
+	private shut(): void {
 		if (!this.current) return;
 		const anchor = this.activeRow();
 		this.renderToken++;
@@ -190,6 +229,7 @@ export class PreviewPane extends Component {
 	 */
 	forget(gone: ReadonlySet<string>): void {
 		if (!this.current) return;
+		if (this.edit && gone.has(this.edit.file.path)) this.endEdit(false);
 		this.stack = this.stack.filter((s) => !gone.has(s.file.path));
 		if (gone.has(this.current.file.path)) this.back();
 	}
@@ -209,11 +249,13 @@ export class PreviewPane extends Component {
 			.forEach((row) => row.toggleClass("is-active", !!key && row.dataset.path === key));
 	}
 
-	private async show(p: Shown, anchor: HTMLElement | null = null): Promise<void> {
+	private async show(p: Shown, anchor: HTMLElement | null = null, scrollTo = 0): Promise<void> {
 		const { app, previewEl } = this.host;
 		const token = ++this.renderToken;
 		const wasOpen = this.current !== null;
 		this.current = p;
+		this.edit = null;
+		previewEl.removeClass("is-editing", "is-dirty");
 		previewEl.empty();
 		if (!wasOpen) this.setLayout(true, anchor);
 		this.syncActive();
@@ -243,8 +285,14 @@ export class PreviewPane extends Component {
 				b.tabIndex = -1;
 				b.addEventListener("click", onClick);
 			};
-			if (this.host.renameNote) icon("pencil", "a4p-hub-pv-rename", "노트 이름 바꾸기 (F2)", () => this.host.renameNote?.(p.file));
+			if (this.host.renameNote) icon("text-cursor-input", "a4p-hub-pv-rename", "노트 이름 바꾸기 (F2)", () => this.host.renameNote?.(p.file));
 			if (this.host.trashNote) icon("trash-2", "a4p-hub-pv-trash", "이 노트를 휴지통으로 (Delete) — 영구 삭제 아님", () => this.host.trashNote?.(p.file));
+			if (this.host.editBlocked) {
+				const editBtn = actions.createEl("button", { cls: "a4p-hub-pv-btn a4p-hub-pv-editbtn", text: "고치기" });
+				editBtn.title = "본문을 이 자리에서 고칩니다 (E) — 속성은 아래 칩에서";
+				editBtn.tabIndex = -1;
+				editBtn.addEventListener("click", () => void this.startEdit());
+			}
 		}
 		const openBtn = actions.createEl("button", { cls: "a4p-hub-pv-btn mod-cta", text: "열기" });
 		openBtn.title = "새 탭으로 열기 (Enter)";
@@ -271,6 +319,7 @@ export class PreviewPane extends Component {
 		if (!md.trim()) body.createDiv({ cls: "a4p-hub-empty", text: "본문이 비어 있습니다." });
 		else await MarkdownRenderer.render(app, md, body, p.file.path, child);
 		if (token !== this.renderToken) return;
+		if (scrollTo > 0) body.scrollTop = scrollTo * Math.max(0, body.scrollHeight - body.clientHeight);
 
 		// 미리보기 안의 링크 → 그 노트를 이어서 미리보기 (창을 떠나지 않음, ←로 복귀)
 		body.addEventListener("click", (e) => {
@@ -290,6 +339,247 @@ export class PreviewPane extends Component {
 			if (this.stack.length > STACK_MAX) this.stack.shift();
 			void this.show({ file: target, rowKey: p.rowKey });
 		});
+	}
+
+
+	// ── 본문 고치기 ────────────────────────────────────────
+
+	get isEditing(): boolean {
+		return this.edit !== null;
+	}
+
+	/** 글상자의 글이 고치기 시작할 때와 다른가 */
+	get isDirty(): boolean {
+		const ed = this.edit;
+		return !!ed && withEol(ed.ta.value, ed.eol) !== ed.base;
+	}
+
+	/**
+	 * 본문 고치기 시작 — 미리보기 자리가 마크다운 원문 글상자로 바뀐다.
+	 * 머리말(속성)은 글상자에 넣지 않는다: 저장할 때 그 순간의 파일에서 머리를 다시 떼어 그대로 두고 본문만 바꾼다.
+	 */
+	async startEdit(): Promise<void> {
+		const cur = this.current;
+		if (!cur || this.edit) return;
+		if (!this.host.canManage?.(cur.file)) {
+			new Notice("PKM 폴더의 값 노트와 빼고 보는 폴더의 노트는 허브에서 고치지 않습니다.", 5000);
+			return;
+		}
+		const why = this.host.editBlocked?.();
+		if (why) {
+			new Notice(why, 5000);
+			return;
+		}
+		const token = this.renderToken;
+		let text: string;
+		try {
+			// 화면에 보이던 글(캐시)이 아니라 파일에서 다시 읽는다 — 저장할 때 견줄 기준이 된다
+			text = await this.host.app.vault.read(cur.file);
+		} catch {
+			new Notice("노트를 읽지 못했습니다.", 5000);
+			return;
+		}
+		if (token !== this.renderToken || this.current !== cur || this.edit) return;
+		const { previewEl } = this.host;
+		const header = previewEl.querySelector<HTMLElement>(".a4p-hub-pv-head");
+		const bodyEl = previewEl.querySelector<HTMLElement>(".a4p-hub-pv-body");
+		if (!header || !bodyEl) return;
+		const { body } = splitNote(text);
+		const ratio = scrollRatio(bodyEl);
+
+		previewEl.addClass("is-editing");
+		const barEl = header.createDiv({ cls: "a4p-hub-pv-editactions" });
+		const cancelBtn = barEl.createEl("button", { cls: "a4p-hub-pv-btn", text: "취소" });
+		cancelBtn.title = "고친 것을 두고 미리보기로 (Esc)";
+		const saveBtn = barEl.createEl("button", { cls: "a4p-hub-pv-btn mod-cta", text: "저장" });
+		saveBtn.title = `저장하고 미리보기로 (${MOD}+S)`;
+
+		const boxEl = previewEl.createDiv({ cls: "a4p-hub-pv-editbox" });
+		const askEl = boxEl.createDiv({ cls: "a4p-hub-pv-ask" });
+		askEl.hide();
+		const ta = boxEl.createEl("textarea", { cls: "a4p-hub-pv-edit" });
+		ta.spellcheck = false;
+		ta.value = body;
+		ta.setAttribute("aria-label", "노트 본문(마크다운 원문)");
+		boxEl.createDiv({ cls: "a4p-hub-pv-edithint", text: `마크다운 원문입니다 · 속성은 위의 칩에서 고칩니다 · ${MOD}+S 저장 · Esc 취소` });
+
+		const ed: EditState = { file: cur.file, base: body, eol: eolOf(body), ta, boxEl, barEl, askEl, saveBtn, saving: false };
+		this.edit = ed;
+		const sync = () => {
+			const dirty = this.isDirty;
+			saveBtn.disabled = !dirty;
+			previewEl.toggleClass("is-dirty", dirty);
+		};
+		ta.addEventListener("input", sync);
+		ta.addEventListener("keydown", (e) => {
+			if (e.isComposing) return;
+			if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.code === "KeyS" || e.key === "Enter")) {
+				e.preventDefault();
+				e.stopPropagation();
+				void this.save();
+				return;
+			}
+			// Tab은 들여쓰기 — 목록을 고칠 때 포커스가 글상자 밖으로 나가지 않게(나가려면 Esc)
+			if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				e.preventDefault();
+				if (!document.execCommand("insertText", false, "\t")) ta.setRangeText("\t", ta.selectionStart, ta.selectionEnd, "end");
+				sync();
+			}
+		});
+		cancelBtn.addEventListener("click", () => this.leave(() => undefined));
+		saveBtn.addEventListener("click", () => void this.save());
+		sync();
+		ta.focus({ preventScroll: true });
+		ta.setSelectionRange(0, 0);
+		ta.scrollTop = ratio * Math.max(0, ta.scrollHeight - ta.clientHeight);
+		this.host.onChange?.();
+	}
+
+	/**
+	 * 저장 — 파일의 머리(머리말 · 그 뒤 빈 줄)는 그대로 두고 본문만 바꾼다.
+	 * 고치는 동안 본문이 다른 곳에서 바뀌었으면(동기화 · 다른 창) 덮어쓰지 않고 묻는다. 저장했으면 true.
+	 */
+	async save(force = false, then?: () => void): Promise<boolean> {
+		const ed = this.edit;
+		if (!ed || ed.saving) return false;
+		const text = withEol(ed.ta.value, ed.eol);
+		if (text === ed.base) {
+			this.endEdit(false);
+			then?.();
+			return true;
+		}
+		const why = this.host.editBlocked?.();
+		if (why) {
+			new Notice(why, 5000);
+			return false;
+		}
+		ed.saving = true;
+		let conflict = false;
+		try {
+			const vault = this.host.app.vault;
+			if (!force && splitNote(await vault.read(ed.file)).body !== ed.base) conflict = true;
+			else {
+				await vault.process(ed.file, (data) => {
+					const cur = splitNote(data);
+					if (!force && cur.body !== ed.base) {
+						conflict = true;
+						return data;
+					}
+					return joinNote(cur.head, text, ed.eol);
+				});
+			}
+		} catch (e) {
+			console.error("A4P WORD 허브: 본문을 저장하지 못했습니다", ed.file.path, e);
+			new Notice("저장하지 못했습니다 — 고친 글은 그대로 두었습니다. 다시 저장해 보세요.", 6000);
+			ed.saving = false;
+			return false;
+		}
+		ed.saving = false;
+		if (this.edit !== ed) return false;
+		if (conflict) {
+			this.ask("conflict", then);
+			return false;
+		}
+		this.endEdit(true);
+		new Notice("본문을 저장했습니다.", 2500);
+		then?.();
+		return true;
+	}
+
+	/**
+	 * 고치던 글을 두고 떠나려 할 때 — 바뀐 것이 없으면 바로, 있으면 한 번 묻는다.
+	 * 이미 묻고 있는데 또 떠나려 하면(Esc 한 번 더) 「계속 고치기」로 본다 — 두 번 눌러 글을 잃지 않게.
+	 */
+	private leave(then: () => void): void {
+		const ed = this.edit;
+		if (!ed) {
+			then();
+			return;
+		}
+		if (!this.isDirty) {
+			this.endEdit(false);
+			then();
+			return;
+		}
+		if (ed.askEl.isShown()) {
+			ed.askEl.hide();
+			ed.ta.focus();
+			return;
+		}
+		this.ask("leave", then);
+	}
+
+	/** 큰 창을 닫기 전에 — 저장하지 않은 글이 있으면 묻고 true(닫기를 잠시 멈춘다) */
+	holdLeave(then: () => void): boolean {
+		if (!this.edit || !this.isDirty) return false;
+		if (!this.edit.askEl.isShown()) this.ask("leave", then);
+		return true;
+	}
+
+	private ask(kind: "leave" | "conflict", then?: () => void): void {
+		const ed = this.edit;
+		if (!ed) return;
+		const el = ed.askEl;
+		el.empty();
+		el.show();
+		const btn = (text: string, cls: string, title: string, onClick: () => void): HTMLButtonElement => {
+			const b = el.createEl("button", { cls: `a4p-hub-pv-btn ${cls}`, text });
+			b.title = title;
+			b.addEventListener("click", onClick);
+			return b;
+		};
+		const keep = () => {
+			el.hide();
+			ed.ta.focus();
+		};
+		const drop = () => {
+			this.endEdit(false);
+			then?.();
+		};
+		if (kind === "leave") {
+			el.createSpan({ cls: "a4p-hub-pv-ask-text", text: "저장하지 않은 글이 있습니다." });
+			const save = btn("저장", "mod-cta", "저장하고 나갑니다", () => void this.save(false, then));
+			btn("버리기", "mod-warning", "고친 글을 버리고 나갑니다", drop);
+			btn("계속 고치기", "", "글상자로 돌아갑니다 (Esc)", keep);
+			save.focus();
+			return;
+		}
+		el.createSpan({ cls: "a4p-hub-pv-ask-text", text: "고치는 동안 이 노트의 본문이 다른 곳에서 바뀌었습니다 — 덮어쓰지 않았습니다." });
+		const again = btn("계속 고치기", "", "글상자로 돌아갑니다 — 고친 글을 다른 곳에 복사해 둘 수 있습니다", keep);
+		btn("바뀐 글 불러오기", "", "파일의 지금 본문을 글상자에 불러옵니다(여기서 고친 글은 버립니다)", () => void this.reloadEdit());
+		btn("내 글로 덮어쓰기", "mod-warning", "다른 곳에서 바뀐 본문을 여기서 고친 글로 바꿉니다", () => void this.save(true, then));
+		again.focus();
+	}
+
+	/** 파일의 지금 본문을 글상자에 다시 불러온다(여기서 고친 글은 버린다) */
+	private async reloadEdit(): Promise<void> {
+		const ed = this.edit;
+		if (!ed) return;
+		try {
+			const { body } = splitNote(await this.host.app.vault.read(ed.file));
+			if (this.edit !== ed) return;
+			ed.base = body;
+			ed.eol = eolOf(body);
+			ed.ta.value = body;
+			ed.ta.dispatchEvent(new Event("input"));
+			ed.askEl.hide();
+			ed.ta.focus();
+		} catch {
+			new Notice("노트를 읽지 못했습니다.", 5000);
+		}
+	}
+
+	/** 고치기를 끝내고 미리보기로 — rerender면 본문을 파일에서 다시 읽어 그린다(읽던 자리는 비슷하게 맞춘다) */
+	private endEdit(rerender: boolean): void {
+		const ed = this.edit;
+		if (!ed) return;
+		this.edit = null;
+		const ratio = scrollRatio(ed.ta);
+		ed.boxEl.remove();
+		ed.barEl.remove();
+		this.host.previewEl.removeClass("is-editing", "is-dirty");
+		if (rerender && this.current) void this.show(this.current, null, ratio);
+		else this.host.onChange?.();
 	}
 
 	/**

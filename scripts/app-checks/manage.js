@@ -85,7 +85,10 @@
 		check("줄 끝 아이콘을 누르면 그 줄 하나가 옮겨진다", !H.file(order[2]) && !!H.file(order[1]) && !!H.file(order[3]));
 		check("미리보기를 닫아 둔 채면 다시 열리지 않는다", !ui.preview.isOpen);
 		await actions.restoreTrashed();
-		await waitFor(() => H.file(order[2]) && rowOf(order[2]), 8000);
+		// 색인에 다시 잡힐 때까지 — 옛 줄이 아직 화면에 남아 있을 수 있어 줄만 보면 이르다
+		await waitFor(() => H.file(order[2]) && plugin.store.index.get(order[2]), 8000);
+		await sleep(400);
+		await waitFor(() => rowOf(order[2]), 8000);
 
 		// ── 고른 줄 + Delete: 여러 개면 먼저 보여 준다 ──
 		ui.selected.add(order[1]);

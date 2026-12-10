@@ -85,6 +85,13 @@ export class HubActions {
 		return false;
 	}
 
+	/** 지금은 노트 본문을 고치면 안 되는 까닭 — 괜찮으면 null(미리보기의 「고치기」가 묻는다) */
+	editBlocked(): string | null {
+		if (this.plugin.store.pkmMissing()) return `PKM 폴더 「${this.plugin.settings.pkmFolder}」를 찾지 못했습니다 — 값 노트를 가려낼 수 없어 고치기를 막았습니다. 설정에서 폴더를 다시 골라 주세요.`;
+		if (this.plugin.writer.isBusy || this.plugin.classifying || this.plugin.runner.isRunning || this.trashing) return "앞의 작업이 아직 끝나지 않았습니다 — 끝난 뒤 다시 해 주세요.";
+		return null;
+	}
+
 	/** 여러 노트 — 바뀔 내용을 먼저 보여 주고, 「적용」을 누르면 쓴다 */
 	confirm(paths: string[], ops: EditOp[], label: string): void {
 		if (this.blocked()) return;
@@ -527,7 +534,34 @@ export class HubActions {
 		this.plugin.notice(parts.join(" · "));
 		this.plugin.touchUndo();
 		for (const ui of this.plugin.uis) ui.afterRestore(back);
+		const restored = new Set(back);
+		this.settling = this.settleDates(batch.notes.filter((n) => restored.has(n.path)));
 		return back;
+	}
+
+	/** 되살린 노트의 날짜를 맞추는 일 — 확인 스크립트가 끝나기를 기다릴 수 있게 들고 있는다 */
+	settling: Promise<void> = Promise.resolve();
+
+	/**
+	 * 되살린 노트의 「고친 날짜」 지키기. 새 파일에 반응하는 다른 플러그인(Templater의 「새 파일에 템플릿 실행」 등)은
+	 * 노트가 생기고 0.3초쯤 뒤에 같은 글로 다시 써서, 고친 날짜만 지금으로 바꿔 놓는다(개발 볼트에서 잼).
+	 * 잠시 뒤에 보아 **글이 적어 둔 것과 글자까지 같고 날짜만 달라졌으면** 날짜를 원래대로 돌린다 — 글이 달라졌으면 손대지 않는다.
+	 */
+	private async settleDates(notes: TrashedNote[]): Promise<void> {
+		if (notes.length === 0) return;
+		for (const wait of [1500, 2500]) {
+			await new Promise<void>((r) => window.setTimeout(r, wait));
+			for (const note of notes) {
+				const file = this.app.vault.getAbstractFileByPath(note.path);
+				if (!(file instanceof TFile) || file.stat.mtime === note.mtime) continue;
+				try {
+					if ((await this.app.vault.read(file)) !== note.data) continue;
+					await this.app.vault.modify(file, note.data, { ctime: note.ctime, mtime: note.mtime });
+				} catch (e) {
+					console.error("A4P WORD 허브: 되살린 노트의 날짜를 맞추지 못했습니다", note.path, e);
+				}
+			}
+		}
 	}
 
 	/** 되살릴 노트가 들어 있던 폴더가 그새 없어졌으면 다시 만든다(위 폴더부터 차례로) */

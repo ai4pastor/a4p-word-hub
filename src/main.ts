@@ -84,7 +84,7 @@ export default class WordHubPlugin extends Plugin {
 
 	onunload(): void {
 		this.unloaded = true;
-		for (const m of Array.from(this.modals)) m.close();
+		for (const m of Array.from(this.modals)) m.forceClose();
 		this.modals.clear();
 		this.classifying?.abort();
 		this.frontTap?.dispose();

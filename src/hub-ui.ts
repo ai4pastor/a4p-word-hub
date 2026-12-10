@@ -350,6 +350,7 @@ export class HubUI extends Component {
 				canManage: (file) => this.store.inScope(nfc(file.path)),
 				renameNote: (file) => this.plugin.actions.renameNote(file.path),
 				trashNote: (file) => this.trashPaths([file.path]),
+				editBlocked: () => this.plugin.actions.editBlocked(),
 				getZoom: () => this.session.previewZoom,
 				setZoom: (zoom) => {
 					this.session.previewZoom = zoom;
@@ -1519,6 +1520,11 @@ export class HubUI extends Component {
 	 */
 	private trashPaths(paths: string[]): void {
 		if (paths.length === 0) return;
+		const editing = this.preview.isEditing ? this.preview.file?.path : null;
+		if (editing && paths.some((p) => nfc(p) === nfc(editing))) {
+			this.plugin.notice("이 노트의 본문을 고치는 중입니다 — 저장하거나 취소한 뒤 옮겨 주세요.");
+			return;
+		}
 		// 옮기는 동안 색인이 먼저 바뀌어 가리키던 줄을 잃는다 — 차례와 가리키던 줄을 미리 적어 둔다
 		const order = this.sorted.map((r) => r.path);
 		const cursor = this.cursor;
@@ -1568,6 +1574,11 @@ export class HubUI extends Component {
 		// 단추를 눌러 옮겼으면 그 단추가 사라지며 키 입력이 길을 잃는다 — 목록으로 돌려 화살표 · Delete가 이어지게
 		const active = document.activeElement;
 		if (!active || active === document.body || !this.rootEl.contains(active)) this.listEl.focus({ preventScroll: true });
+	}
+
+	/** 큰 창을 닫기 전에 — 저장하지 않은 본문이 있으면 묻고 true(닫기를 멈춘다). then은 저장 · 버리기 뒤에 부른다 */
+	holdClose(then: () => void): boolean {
+		return this.preview?.holdLeave(then) ?? false;
 	}
 
 	/** 되살린 뒤 — 색인에 다시 잡히면 그 줄을 가리킨다 */
@@ -1996,6 +2007,12 @@ export class HubUI extends Component {
 		if (e.key === "F2") {
 			e.preventDefault();
 			if (!e.repeat) this.renameCurrent();
+			return;
+		}
+		// E — 미리보기에 보이는 노트의 본문 고치기(찾기 칸에서는 글자 그대로)
+		if (e.code === "KeyE" && !inInput && !e.metaKey && !e.ctrlKey && !e.altKey && !(target instanceof HTMLButtonElement) && this.preview.isOpen && !this.preview.isEditing) {
+			e.preventDefault();
+			void this.preview.startEdit();
 			return;
 		}
 		if (e.key === " " && !inInput && !(target instanceof HTMLButtonElement) && this.session.view === "list" && this.cursor) {

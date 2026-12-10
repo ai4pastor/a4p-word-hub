@@ -76,7 +76,11 @@
 		await waitFor(() => H.file(paths[0]) && H.file(paths[2]) && plugin.store.index.get(paths[0]) && plugin.store.index.get(paths[2]), 8000);
 		check("둘 다 제자리에 돌아온다", back.length === 2 && !!H.file(paths[0]) && !!H.file(paths[2]), back);
 		check("글이 옮기기 전과 글자까지 같다", (await H.read(paths[0])) === before[paths[0]].text && (await H.read(paths[2])) === before[paths[2]].text);
-		check("고친 날짜도 그대로", H.file(paths[0])?.stat.mtime === before[paths[0]].mtime, [H.file(paths[0])?.stat.mtime, before[paths[0]].mtime]);
+		// 새 파일에 반응하는 다른 플러그인(Templater 등)이 0.3초쯤 뒤 다시 써서 날짜가 바뀔 수 있다 — 허브가 맞춰 놓을 때까지 기다린다
+		await actions.settling;
+		await sleep(300);
+		check("고친 날짜도 그대로(다른 플러그인이 다시 쓴 뒤에도)", H.file(paths[0])?.stat.mtime === before[paths[0]].mtime && H.file(paths[2])?.stat.mtime === before[paths[2]].mtime, [H.file(paths[0])?.stat.mtime, before[paths[0]].mtime]);
+		check("날짜를 맞춘 뒤에도 글은 그대로", (await H.read(paths[0])) === before[paths[0]].text && (await H.read(paths[2])) === before[paths[2]].text);
 		check("색인에 다시 잡히고 값도 그대로", (plugin.store.index.get(paths[0])?.values.W ?? []).length === 1);
 		check("되살린 뒤에는 기억을 비운다", actions.restorable === 0);
 		await waitFor(() => Object.keys(app.metadataCache.resolvedLinks[stay] ?? {}).length >= 2, 8000);

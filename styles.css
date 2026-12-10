@@ -2465,3 +2465,96 @@ body.is-mobile .a4p-hub-row:hover .a4p-hub-rowdel {
 	flex: 0 1 auto;
 	min-width: 0;
 }
+
+/* ── 미리보기 자리에서 본문 고치기 ──
+   「고치기」를 누르면 본문 자리가 마크다운 원문 글상자로 바뀐다. 속성 칩은 그대로 위에 남는다. */
+
+/* 머리줄: 단추가 늘어 좁은 미리보기에서는 제목 아래로 접힌다(제목이 0으로 눌리지 않게) */
+.a4p-hub-pv-head {
+	flex-wrap: wrap;
+	row-gap: 6px;
+}
+
+.a4p-hub-pv-title {
+	flex: 1 1 120px;
+}
+
+.a4p-hub-pv-actions {
+	flex-wrap: wrap;
+	margin-left: auto;
+}
+
+.a4p-hub-preview.is-editing .a4p-hub-pv-body,
+.a4p-hub-preview.is-editing .a4p-hub-pv-actions {
+	display: none;
+}
+
+.a4p-hub-pv-editactions {
+	display: flex;
+	gap: 6px;
+	flex-shrink: 0;
+	margin-left: auto;
+}
+
+.a4p-hub-preview.is-dirty .a4p-hub-pv-title::after {
+	content: " · 고치는 중";
+	color: var(--text-accent);
+	font-weight: var(--font-normal);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-pv-editbox {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+	padding: 10px 12px 10px;
+}
+
+.a4p-hub textarea.a4p-hub-pv-edit {
+	flex: 1;
+	width: 100%;
+	min-height: 0;
+	padding: 12px 14px;
+	resize: none;
+	border: 2px solid var(--interactive-accent);
+	border-radius: var(--radius-m);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	font-family: var(--font-text);
+	font-size: calc(var(--font-text-size) * var(--hub-pv-zoom, 1));
+	line-height: var(--line-height-normal);
+	tab-size: 4;
+}
+
+.a4p-hub textarea.a4p-hub-pv-edit:focus {
+	box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), 0.22);
+}
+
+.a4p-hub-pv-edithint {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* 묻는 줄 — 저장하지 않고 떠날 때 · 그새 다른 곳에서 바뀌었을 때 */
+.a4p-hub-pv-ask {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 12px;
+	border: 1px solid var(--text-warning, var(--interactive-accent));
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+}
+
+.a4p-hub-pv-ask-text {
+	flex: 1 1 200px;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}

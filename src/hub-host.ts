@@ -28,6 +28,23 @@ export class HubModal extends Modal {
 		window.setTimeout(() => this.ui?.focusInput(), 0);
 	}
 
+	private forced = false;
+
+	/**
+	 * 닫기(✕ · 창 밖 누르기 · Esc의 마지막 단계) — 고치던 본문이 저장되지 않았으면 먼저 묻는다.
+	 * 저장하거나 버리기를 고르면 그때 닫는다.
+	 */
+	close(): void {
+		if (!this.forced && this.ui?.holdClose(() => this.forceClose())) return;
+		super.close();
+	}
+
+	/** 묻지 않고 닫는다 — 플러그인이 꺼질 때 */
+	forceClose(): void {
+		this.forced = true;
+		this.close();
+	}
+
 	onClose(): void {
 		// 닫기 직전 모습(미리보기 · 스크롤 · 고른 줄)을 적어 둔다 — 잘못 닫아도 다시 열면 그대로
 		this.ui?.remember();
