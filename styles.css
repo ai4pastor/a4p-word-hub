@@ -1163,9 +1163,9 @@ body {
 /* ── 점검 ── */
 
 .a4p-hub-health {
-	padding: 0 14px 10px;
+	padding: 0 14px 8px;
 	flex-shrink: 0;
-	max-height: 46%;
+	max-height: 30%;
 	overflow-y: auto;
 }
 
@@ -1173,19 +1173,23 @@ body {
 	display: none;
 }
 
+/* 점검 카드 — 한 줄짜리 작은 카드(숫자 + 이름). 큰 카드로 두면 목록이 밀려 내려간다 */
 .a4p-hub-cards {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-	gap: 8px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
 }
 
 .a4p-hub-card {
-	padding: 8px 10px;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	padding: 3px 10px;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-m);
 	background: var(--background-secondary);
 	cursor: pointer;
-	min-width: 0;
 }
 
 .a4p-hub-card:hover {
@@ -1198,37 +1202,35 @@ body {
 }
 
 .a4p-hub-card.is-zero {
-	opacity: 0.55;
+	opacity: 0.5;
 	cursor: default;
 }
 
 .a4p-hub-card-n {
-	font-size: var(--font-ui-large);
 	font-weight: var(--font-semibold);
 	font-variant-numeric: tabular-nums;
-	line-height: 1.2;
 }
 
 .a4p-hub-card-name {
-	font-weight: var(--font-medium);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
 }
 
-.a4p-hub-card-detail {
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	line-height: 1.4;
+.a4p-hub-card.is-on .a4p-hub-card-name {
+	color: var(--text-normal);
 }
 
 .a4p-hub button.a4p-hub-card-btn {
-	height: 24px;
-	margin-top: 6px;
-	padding: 0 8px;
+	height: 20px;
+	margin: 0 -4px 0 2px;
+	padding: 0 7px;
 	font-size: var(--font-ui-smaller);
 	cursor: pointer;
 }
 
 .a4p-hub-health-line {
-	margin: 8px 0 4px;
+	margin: 5px 0 2px;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }

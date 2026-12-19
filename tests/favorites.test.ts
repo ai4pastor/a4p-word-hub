@@ -92,7 +92,20 @@ describe("최근 조합", () => {
 		expect(list).toHaveLength(2);
 		for (let i = 0; i < 8; i++) list = pushRecent(list, [], filter((f) => (f.text = `글자${i}`)));
 		expect(list).toHaveLength(5);
-		expect(list[0].text).toBe("글자7");
+		expect(list[0].titles).toEqual(["글자7"]);
+		expect(list[0].text).toBe("");
+	});
+
+	it("치고 있던 글자는 제목 낱말로 접어 남긴다 — 치는 중과 Enter로 건 뒤가 한 번만 남는다", () => {
+		const typing = filter((f) => {
+			f.titles = ["강의안"];
+			f.text = "5기";
+		});
+		const committed = filter((f) => (f.titles = ["강의안", "5기"]));
+		const list = pushRecent(pushRecent([], [], typing), [], committed);
+		expect(list).toHaveLength(1);
+		expect(list[0].titles).toEqual(["강의안", "5기"]);
+		expect(typing.text).toBe("5기");
 	});
 
 	it("빈 조건 · 맨 앞과 같은 조합 · 즐겨찾기에 있는 조합은 넣지 않는다(받은 배열 그대로)", () => {

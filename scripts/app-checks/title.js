@@ -93,6 +93,11 @@
 			await sleep(450);
 			check("낱말을 치고 Enter를 눌러도 제목 낱말로 걸린다(노트는 열리지 않는다)", enter.defaultPrevented && JSON.stringify(f().titles) === JSON.stringify([w1]) && ui.inputEl.value === "" && opened.length === 0, [f().titles, opened.length]);
 			await type(w2);
+			// 그 낱말에 맞는 값 · 태그 추천이 떠 있으면 ↓ 는 추천을 옮긴다 — Esc로 추천을 걷고 줄로 내려간다
+			if (modal.querySelector(".a4p-hub-sug")) {
+				key("Escape");
+				await sleep(150);
+			}
 			key("ArrowDown");
 			await sleep(250);
 			const pointed = ui.cursor;

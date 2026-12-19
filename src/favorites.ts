@@ -1,4 +1,4 @@
-import { cloneFilter, filterKey, FilterState, isEmptyFilter } from "./query";
+import { addTitles, cloneFilter, filterKey, FilterState, isEmptyFilter } from "./query";
 import type { SavedView } from "./settings-data";
 
 /**
@@ -73,6 +73,11 @@ export const RECENT_MAX = 5;
  */
 export function pushRecent(recent: FilterState[], favorites: SavedView[], f: FilterState, max = RECENT_MAX): FilterState[] {
 	const next = favoriteFilter(f);
+	// 찾기 칸에 치고 있던 글자는 제목 낱말로 접어 남긴다 — 「낱말을 치는 중」과 「Enter로 건 뒤」가 같은 조합으로 한 번만 남게
+	if (next.text.trim()) {
+		addTitles(next, [next.text]);
+		next.text = "";
+	}
 	if (isEmptyFilter(next) || findFavorite(favorites, next) >= 0) return recent;
 	const key = filterKey(next);
 	if (recent.length > 0 && filterKey(recent[0]) === key) return recent;

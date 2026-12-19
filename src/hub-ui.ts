@@ -2497,8 +2497,8 @@ export class HubUI extends Component {
 			c.toggleClass("is-zero", n === 0);
 			c.createDiv({ cls: "a4p-hub-card-n", text: n.toLocaleString() });
 			c.createDiv({ cls: "a4p-hub-card-name", text: ISSUE_LABEL[kind] });
-			if (detail) c.createDiv({ cls: "a4p-hub-card-detail", text: detail });
-			c.title = n > 0 ? "누르면 이 노트들만 목록에 모읍니다" : "해당하는 노트가 없습니다";
+			// 카드는 한 줄(숫자 + 이름)로 작게 — 축별 건수 같은 자세한 내용은 마우스를 올리면 보인다(목록의 자리를 덜 차지하게)
+			c.title = [detail, n > 0 ? "누르면 이 노트들만 목록에 모읍니다" : "해당하는 노트가 없습니다"].filter(Boolean).join("\n");
 			c.addEventListener("click", () => {
 				if (n === 0 && f.issue !== kind) return;
 				this.selected.clear();
