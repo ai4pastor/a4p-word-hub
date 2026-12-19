@@ -65,7 +65,7 @@ export default class WordHubPlugin extends Plugin {
 		this.addCommand({ id: "open-modal", name: "WORD 허브 열기", callback: () => this.openModal() });
 		this.addCommand({ id: "undo-last", name: "WORD 허브 — 마지막으로 고친 것 되돌리기", callback: () => void this.actions.undo() });
 		this.addCommand({ id: "open-from-note", name: "지금 노트의 WORD 값으로 허브 열기", callback: () => void this.openFromNote() });
-		this.addCommand({ id: "open-saved-view", name: "저장한 보기 열기", callback: () => this.pickSavedView() });
+		this.addCommand({ id: "open-saved-view", name: "즐겨찾기 열기", callback: () => this.pickSavedView() });
 		this.addCommand({ id: "classify-note", name: "지금 노트를 템플릿으로 분류", callback: () => void this.classifyActive() });
 
 		// 탐색기에서 폴더 · 고른 노트를 우클릭 → 허브로(등록만 한다 — 차림표가 열릴 때 일한다)
@@ -145,7 +145,7 @@ export default class WordHubPlugin extends Plugin {
 		modal.open();
 	}
 
-	/** 조건을 통째로 바꾸고 화면에 반영한다(저장한 보기 · 「지금 노트에서」) */
+	/** 조건을 통째로 바꾸고 화면에 반영한다(즐겨찾기 · 「지금 노트에서」) */
 	applyFilter(filter: FilterState): void {
 		this.session.filter = filter;
 		this.session.view = "list";
@@ -154,7 +154,7 @@ export default class WordHubPlugin extends Plugin {
 		for (const ui of this.uis) ui.reload();
 	}
 
-	/** 값 이름이 바뀌었을 때 — 지금 조건 · 마지막 조건 · 저장한 보기에 든 옛 이름을 새 이름으로 */
+	/** 값 이름이 바뀌었을 때 — 지금 조건 · 마지막 조건 · 즐겨찾기에 든 옛 이름을 새 이름으로 */
 	renameInFilters(axis: AxisId, from: string, to: string): void {
 		const swap = (list: string[]): string[] => Array.from(new Set(list.map((v) => (v === from ? to : v))));
 		const fix = (f: FilterState | null): boolean => {
@@ -270,10 +270,10 @@ export default class WordHubPlugin extends Plugin {
 	pickSavedView(): void {
 		const views = this.settings.savedViews;
 		if (views.length === 0) {
-			this.notice("저장한 보기가 없습니다 — 허브의 책갈피 단추에서 지금 조건을 저장할 수 있습니다.");
+			this.notice("담아 둔 즐겨찾기가 없습니다 — 허브에서 조건을 건 뒤 위쪽 「지금 조합 담기」를 눌러 담을 수 있습니다.");
 			return;
 		}
-		new ListPicker(this.app, "저장한 보기 열기", views.map((v, i) => ({ value: String(i), label: v.name })), (it) => {
+		new ListPicker(this.app, "즐겨찾기 열기", views.map((v, i) => ({ value: String(i), label: v.name })), (it) => {
 			const view = views[Number(it.value)];
 			if (!view) return;
 			this.applyFilter(cloneFilter(view.filter));

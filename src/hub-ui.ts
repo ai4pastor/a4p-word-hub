@@ -3,6 +3,7 @@ import { EditOp } from "./edit";
 import { renderBoard, renderCross, renderMap, VIEW_LABEL, ViewContext, ViewKind } from "./hub-views";
 import type WordHubPlugin from "./main";
 import { offCanon } from "./dashboard";
+import { addFavorite, FAVORITES_MAX, favoriteFilter, favoriteNameProblem, findFavorite, moveFavorite, removeFavorite, renameFavorite, replaceFavorite } from "./favorites";
 import { NameModal } from "./name-modal";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
@@ -21,10 +22,13 @@ import {
 	issueDetail,
 	IssueKind,
 	parseQuery,
+	pickExclude,
+	pickInclude,
 	QueryResult,
 	runQuery,
 	sortHits,
 	SortKey,
+	tidyFilter,
 	toggleExclude,
 	toggleFolder,
 	toggleInclude,
@@ -34,6 +38,7 @@ import {
 import { describeTaxonomy, findEntry } from "./taxonomy";
 import { compareFolders, compareKo, displayTitle, displayValue, isNumberedFolder, nfc } from "./text";
 import { pickNext } from "./trash-log";
+import type { SavedView } from "./settings-data";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
 import { Frontmatter } from "./values";
 import { buildRecord, NoteRecord } from "./word-index";
@@ -99,7 +104,10 @@ const TOP_VALUES = 12;
 const TOP_TAGS = 10;
 const TOP_FOLDERS = 8;
 const TOP_YEARS = 6;
-const CO_VISIBLE = 7;
+/** 「함께 쓰인 값」 — 축마다 한 줄에 처음 보일 개수 */
+const CO_VISIBLE = 8;
+/** D에서 고른 값 바로 아래에 펼치는 「함께 쓰인 값」 — 처음 보일 개수 */
+const SUB_VALUES = 8;
 const NARROW_PX = 980;
 const COMPACT_PX = 680;
 
@@ -109,6 +117,7 @@ export class HubUI extends Component {
 	private rootEl!: HTMLElement;
 	private inputEl!: HTMLInputElement;
 	private railEl!: HTMLElement;
+	private favEl!: HTMLElement;
 	private activeEl!: HTMLElement;
 	private coEl!: HTMLElement;
 	private healthEl!: HTMLElement;
@@ -141,6 +150,8 @@ export class HubUI extends Component {
 	private cbHandled = false;
 	/** 되살린 노트 — 색인에 다시 잡히면 그 줄을 가리킨다(잠깐만 기다린다) */
 	private pendingCursor: { path: string; until: number } | null = null;
+	/** 왼쪽에서 방금 누른 줄과 그때의 화면 자리 — 다시 그린 뒤에도 같은 자리에 오게 붙든다 */
+	private pin: { key: string; top: number } | null = null;
 
 	constructor(
 		private plugin: WordHubPlugin,
@@ -250,9 +261,10 @@ export class HubUI extends Component {
 		return false;
 	}
 
-	/** 조건이 밖에서 바뀌었을 때(명령 · 저장한 보기) */
+	/** 조건이 밖에서 바뀌었을 때(명령 · 즐겨찾기) */
 	reload(): void {
 		this.inputEl.value = this.session.filter.text;
+		this.revealPicked();
 		this.listEl.scrollTop = 0;
 		// 폴더를 방금 정했거나 색인을 다시 만드는 중이면 읽기부터
 		if (this.store.state !== "ready") void this.start();
@@ -296,7 +308,7 @@ export class HubUI extends Component {
 
 		const viewsBtn = top.createEl("button", { cls: "a4p-hub-icon" });
 		setIcon(viewsBtn, "bookmark");
-		viewsBtn.title = "저장한 보기 — 자주 쓰는 조건에 이름 붙여 두기";
+		viewsBtn.title = "즐겨찾기 — 자주 쓰는 조합에 이름 붙여 두기";
 		viewsBtn.addEventListener("click", (e) => this.viewsMenu(e));
 
 		this.healthBtn = top.createEl("button", { cls: "a4p-hub-textbtn", text: "점검" });
@@ -328,6 +340,7 @@ export class HubUI extends Component {
 		const body = this.rootEl.createDiv({ cls: "a4p-hub-body" });
 		this.railEl = body.createDiv({ cls: "a4p-hub-rail" });
 		const mid = body.createDiv({ cls: "a4p-hub-mid" });
+		this.favEl = mid.createDiv({ cls: "a4p-hub-favs" });
 		this.activeEl = mid.createDiv({ cls: "a4p-hub-active" });
 		this.coEl = mid.createDiv({ cls: "a4p-hub-co" });
 		this.healthEl = mid.createDiv({ cls: "a4p-hub-health" });
@@ -400,6 +413,7 @@ export class HubUI extends Component {
 			return;
 		}
 		if (this.store.state === "ready" && !force) {
+			this.revealPicked();
 			this.refresh();
 			this.restoreLast();
 			return;
@@ -417,6 +431,7 @@ export class HubUI extends Component {
 		} finally {
 			this.starting = false;
 		}
+		this.revealPicked();
 		this.refresh();
 		this.restoreLast();
 	}
@@ -430,6 +445,7 @@ export class HubUI extends Component {
 
 	private message(text: string): void {
 		this.railEl.empty();
+		this.favEl.empty();
 		this.activeEl.empty();
 		this.coEl.empty();
 		this.healthEl.empty();
@@ -463,6 +479,11 @@ export class HubUI extends Component {
 		const railTop = this.railEl.scrollTop;
 		const listTop = this.listEl.scrollTop;
 		const before = this.rendered;
+		// 왼쪽의 안쪽 스크롤 칸(「더 보기」로 펼친 목록)도 다시 그리면 맨 위로 돌아간다 — 자리를 적어 둔다
+		const boxTops = new Map<string, number>();
+		for (const b of Array.from(this.railEl.querySelectorAll<HTMLElement>(".a4p-hub-scroll[data-box]"))) boxTops.set(b.dataset.box ?? "", b.scrollTop);
+		// 예전 판이 남긴 조건 · 밖에서 들어온 조건을 대분류 ↔ 하위 값 약속에 맞춘다(결과는 같다)
+		if (tidyFilter(this.session.filter, this.store.taxonomy)) this.plugin.saveSessionSoon();
 
 		const compiled = compileFilter(this.session.filter, this.store.taxonomy, this.plugin.settings.rules);
 		this.result = runQuery(this.baseRecords(), compiled);
@@ -485,6 +506,7 @@ export class HubUI extends Component {
 		}
 
 		this.renderRail();
+		this.renderFav();
 		this.renderActive();
 		this.renderCo();
 		this.renderHealth();
@@ -492,9 +514,70 @@ export class HubUI extends Component {
 		this.renderHead();
 		this.renderSel();
 		this.renderView();
-		this.railEl.scrollTop = railTop;
+		this.settleRail(railTop, boxTops);
 		if (keepScroll) this.listEl.scrollTop = listTop;
 		if (reveal) this.cursorRow()?.scrollIntoView({ block: "nearest" });
+	}
+
+	/**
+	 * 왼쪽 칸을 다시 그린 뒤 — 스크롤 자리를 되돌리고, 방금 누른 줄이 누르기 전과 같은 화면 자리에 오게 맞춘다.
+	 * 값을 누르면 위아래 줄의 숫자 · 펼침이 바뀌는데, 누른 줄이 손 밑에서 달아나면 다음 값을 다시 찾아야 한다.
+	 */
+	private settleRail(railTop: number, boxTops: Map<string, number>): void {
+		const rail = this.railEl;
+		for (const b of Array.from(rail.querySelectorAll<HTMLElement>(".a4p-hub-scroll[data-box]"))) {
+			const top = boxTops.get(b.dataset.box ?? "");
+			if (top) b.scrollTop = top;
+		}
+		rail.scrollTop = railTop;
+		const pin = this.pin;
+		this.pin = null;
+		if (!pin) return;
+		const rows = Array.from(rail.querySelectorAll<HTMLElement>("[data-key]"));
+		// 같은 자리(본 목록 / 펼친 목록)의 줄을 먼저 찾고, 없으면 같은 값의 다른 줄
+		const el = rows.find((r) => r.dataset.key === pin.key) ?? rows.find((r) => (r.dataset.key ?? "").slice(1) === pin.key.slice(1));
+		if (!el) return;
+		const drift = (): number => el.getBoundingClientRect().top - pin.top;
+		const box = el.closest<HTMLElement>(".a4p-hub-scroll");
+		if (box && Math.abs(drift()) >= 1) box.scrollTop += drift();
+		if (Math.abs(drift()) >= 1) rail.scrollTop += drift();
+		// 아래가 줄어들어 더 내릴 수 없으면 끝에 빈 자리를 잠시 둔다(다음에 다시 그릴 때 없어진다)
+		const short = drift();
+		if (short >= 1) {
+			rail.createDiv({ cls: "a4p-hub-railpad" }).style.height = `${Math.ceil(short)}px`;
+			rail.scrollTop += short;
+		}
+	}
+
+	private pinTo(el: HTMLElement): void {
+		const key = el.dataset.key;
+		this.pin = key ? { key, top: el.getBoundingClientRect().top } : null;
+	}
+
+	/**
+	 * 값을 고르거나(다시 누르면 풀기) 빼고 본다 — World는 대분류 ↔ 하위 값의 약속을 따른다(`pickInclude`).
+	 * 고른 값이 보이게 그 대분류를 펼쳐 둔다. 그 뒤로 접고 펴는 것은 화살표가 정한다.
+	 */
+	private pick(axis: AxisId, value: string, exclude = false): void {
+		const tax = this.store.taxonomy;
+		this.mutate((f) => {
+			if (exclude) pickExclude(f, axis, value, tax);
+			else pickInclude(f, axis, value, tax);
+			if (axis === "W" && f.axes.W.include.includes(value)) this.openGroupOf(value);
+		});
+	}
+
+	private openGroupOf(value: string): void {
+		const tax = this.store.taxonomy;
+		const group = tax.byValue.W.get(value)?.group || (tax.groups.W.includes(value) ? value : "");
+		if (group) this.session.openGroups.add(group);
+	}
+
+	/** 밖에서 들어온 조건(즐겨찾기 · 명령 · 다시 열기)에 든 World 값이 보이게 그 대분류를 펼친다 */
+	private revealPicked(): void {
+		if (this.store.state !== "ready") return;
+		const a = this.session.filter.axes.W;
+		for (const v of [...a.include, ...a.exclude]) this.openGroupOf(v);
 	}
 
 	/**
@@ -543,7 +626,10 @@ export class HubUI extends Component {
 	private renderAxis(parent: HTMLElement, axis: AxisId, res: QueryResult): void {
 		const tax = this.store.taxonomy;
 		const filter = this.session.filter.axes[axis];
+		// counts = 누르면 나올 노트 수 · base = 이 축의 조건만 빼고 센 수(D 줄 세우기) · uni = 값 조건과 상관없이 센 수(줄이 있고 없고)
 		const counts = res.facets.axes[axis];
+		const base = res.base.axes[axis];
+		const uni = res.uni.axes[axis];
 		const sec = parent.createDiv({ cls: `a4p-hub-ax is-${axis}` });
 		const head = sec.createDiv({ cls: "a4p-hub-ax-head" });
 		head.createSpan({ cls: "a4p-hub-ax-name", text: `${AXIS_ICON[axis]} ${this.axisName(axis)}` });
@@ -560,52 +646,84 @@ export class HubUI extends Component {
 		}
 
 		const selected = (v: string) => filter.include.includes(v) || filter.exclude.includes(v);
+		// 줄은 값을 골라도 사라지지 않는다 — 노트가 0이 되면 흐려질 뿐.
+		// 사라지면 그 아래가 통째로 당겨 올라와, 누르던 자리를 잃고 값을 다시 찾아야 한다.
 		const row = (into: HTMLElement, value: string, label: string, extra = "") => {
-			const n = counts.get(value) ?? 0;
-			if (n === 0 && !selected(value)) return false;
-			this.valueRow(into, axis, value, label, n, extra);
+			if ((uni.get(value) ?? 0) === 0 && !selected(value)) return false;
+			this.valueRow(into, axis, value, label, counts.get(value) ?? 0, extra);
 			return true;
+		};
+
+		// D에서 「모두」로 좁히는 중이면, 처음 고른 값 바로 아래에 「함께 쓰인 값」을 펼친다
+		const anchor = axis === "D" && filter.mode === "all" ? filter.include.find((v) => v !== EMPTY) : undefined;
+		let anchored = false;
+		const afterRow = (into: HTMLElement, value: string) => {
+			if (anchored || value !== anchor) return;
+			anchored = true;
+			this.coSub(into, res, value);
 		};
 
 		let shown = 0;
 		if (axis === "W") {
 			for (const group of tax.groups.W) {
 				const members = tax.entries.W.filter((e) => e.group === group);
+				const kidsOn = members.filter((e) => selected(e.value)).length;
+				const groupOn = filter.include.includes(group);
+				const groupOff = filter.exclude.includes(group);
+				if ((res.uni.groups.get(group) ?? 0) === 0 && !groupOn && !groupOff && kidsOn === 0) continue;
 				const n = res.facets.groups.get(group) ?? 0;
-				const groupOn = selected(group);
-				const anyOn = groupOn || members.some((e) => selected(e.value));
-				if (n === 0 && !anyOn) continue;
-				const open = anyOn || this.session.openGroups.has(group);
-				const g = sec.createDiv({ cls: "a4p-hub-fv is-group" });
-				g.toggleClass("is-on", filter.include.includes(group));
-				g.toggleClass("is-off", filter.exclude.includes(group));
-				const caret = g.createSpan({ cls: "a4p-hub-caret", text: open ? "▾" : "▸" });
+				// 펼침은 화살표(와 고르는 순간의 자동 펼침)만 정한다 — 조건이 걸려 있어도 접을 수 있고, 풀어도 저절로 접히지 않는다
+				const open = this.session.openGroups.has(group);
+				const wrap = sec.createDiv({ cls: "a4p-hub-grp" });
+				wrap.toggleClass("is-open", open);
+				const g = wrap.createDiv({ cls: "a4p-hub-fv is-group" });
+				g.toggleClass("is-on", groupOn);
+				g.toggleClass("is-off", groupOff);
+				g.toggleClass("is-part", !groupOn && !groupOff && kidsOn > 0);
+				g.toggleClass("is-zero", n === 0 && !groupOn && !groupOff && kidsOn === 0);
+				const caret = g.createSpan({ cls: "a4p-hub-caret" });
+				setIcon(caret, "chevron-right");
 				caret.title = open ? "접기" : "펼치기";
 				caret.addEventListener("click", (e) => {
 					e.stopPropagation();
 					if (this.session.openGroups.has(group)) this.session.openGroups.delete(group);
 					else this.session.openGroups.add(group);
+					this.plugin.saveSessionSoon();
 					this.refresh(true);
 				});
-				g.createSpan({ cls: "a4p-hub-fv-label", text: group });
+				g.createSpan({ cls: "a4p-hub-fv-label", text: displayValue(group) });
+				if (!open && kidsOn > 0) g.createSpan({ cls: "a4p-hub-fv-badge", text: `${kidsOn}개 고름` }).title = "이 영역 안에서 고른 값 — 화살표를 눌러 펼치면 보입니다";
 				this.moreBtn(g, axis, group);
 				g.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
-				g.title = `누르면 이 영역 전체 · ▸를 누르면 펼치기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
+				g.title = groupOn
+					? `이 영역 전체를 보는 중 · 다시 누르면 풀기 · 아래 값을 누르면 그 값만`
+					: `누르면 이 영역 전체 · 화살표를 누르면 펼치기 / 접기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
 				this.bindValue(g, axis, group);
 				shown++;
 				if (open) {
-					const inner = sec.createDiv({ cls: "a4p-hub-sub" });
-					for (const e of members) row(inner, e.value, e.value);
+					const inner = wrap.createDiv({ cls: "a4p-hub-sub" });
+					// 대분류를 고르면 그 아래 값이 모두 든 것 — 옅게 칠해 「전체에 들어 있음」을 보인다
+					inner.toggleClass("is-covered", groupOn);
+					let kids = 0;
+					for (const e of members) if (row(inner, e.value, e.value)) kids++;
+					if (kids === 0) inner.createDiv({ cls: "a4p-hub-none", text: "이 영역의 값을 쓴 노트가 없습니다" });
 				}
 			}
 			for (const e of tax.entries.W) if (!e.group && row(sec, e.value, e.value)) shown++;
 		} else if (axis === "D") {
-			const entries = tax.entries.D.map((e) => ({ e, n: counts.get(e.value) ?? 0 })).filter((x) => x.n > 0 || selected(x.e.value));
-			entries.sort((a, b) => Number(selected(b.e.value)) - Number(selected(a.e.value)) || b.n - a.n || compareKo(a.e.bare, b.e.bare));
+			// 줄 세우기 = 이 축의 조건을 빼고 센 수(많은 순). D 안에서 값을 골라도 차례가 바뀌지 않고, 고른 값을 맨 위로 올리지도 않는다
+			const entries = tax.entries.D.map((e) => ({ e, b: base.get(e.value) ?? 0 })).filter((x) => x.b > 0 || selected(x.e.value));
+			entries.sort((a, b) => b.b - a.b || compareKo(a.e.bare, b.e.bare));
 			const expanded = this.session.expanded.has("D");
-			const visible = expanded ? entries : entries.slice(0, Math.max(TOP_VALUES, filter.include.length + filter.exclude.length));
+			// 접혀 있어도 보여야 하는 줄: 좁히는 중이면 처음 고른 값(나머지는 그 아래 펼친 목록에), 아니면 고른 값 모두
+			const keep = (v: string) => (anchor ? v === anchor || filter.exclude.includes(v) : selected(v));
+			const visible = expanded ? entries : entries.filter((x, i) => i < TOP_VALUES || keep(x.e.value));
 			const box = sec.createDiv({ cls: expanded ? "a4p-hub-scroll" : "" });
-			for (const x of visible) this.valueRow(box, axis, x.e.value, x.e.value, x.n);
+			if (expanded) box.dataset.box = "D";
+			for (const x of visible) {
+				this.valueRow(box, axis, x.e.value, x.e.value, counts.get(x.e.value) ?? 0);
+				afterRow(box, x.e.value);
+			}
 			shown = entries.length;
 			this.moreRow(sec, "D", entries.length, visible.length);
 			if (tax.entries.D.length > TOP_VALUES) {
@@ -617,18 +735,21 @@ export class HubUI extends Component {
 		}
 
 		// PKM 폴더에 없는데 속성에 쓰인 값
-		const unknown = Array.from(counts.keys()).filter((v) => v !== EMPTY && tax.axisOf.get(v) !== axis);
-		unknown.sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || compareKo(a, b));
+		const unknown = Array.from(uni.keys()).filter((v) => v !== EMPTY && tax.axisOf.get(v) !== axis);
+		unknown.sort((a, b) => (uni.get(b) ?? 0) - (uni.get(a) ?? 0) || compareKo(a, b));
 		// 정식 값 사이에 섞여 길어지지 않게 한 줄로 접어 둔다 — 고른 값은 접혀 있어도 보인다
 		const unkKey = `unk-${axis}`;
 		const unkOpen = this.session.expanded.has(unkKey);
 		for (const v of unknown) {
-			if ((unkOpen || selected(v)) && row(sec, v, v, "is-unknown")) shown++;
+			if (!(unkOpen || selected(v)) || !row(sec, v, v, "is-unknown")) continue;
+			shown++;
+			afterRow(sec, v);
 		}
 		for (const v of [...filter.include, ...filter.exclude]) {
-			if (v === EMPTY || tax.axisOf.has(v) || counts.has(v)) continue;
+			if (v === EMPTY || tax.axisOf.has(v) || uni.has(v)) continue;
 			this.valueRow(sec, axis, v, v, 0, "is-unknown");
 			shown++;
+			afterRow(sec, v);
 		}
 		if (unknown.length > 0) {
 			const fold = sec.createDiv({ cls: "a4p-hub-fold", text: `${unkOpen ? "▾" : "▸"} ⚠ 목록 밖 값 ${unknown.length}개` });
@@ -641,19 +762,47 @@ export class HubUI extends Component {
 			shown++;
 		}
 
-		const none = counts.get(EMPTY) ?? 0;
-		if (none > 0 || selected(EMPTY)) {
-			this.valueRow(sec, axis, EMPTY, "(값 없음)", none, "is-none");
+		if ((uni.get(EMPTY) ?? 0) > 0 || selected(EMPTY)) {
+			this.valueRow(sec, axis, EMPTY, "(값 없음)", counts.get(EMPTY) ?? 0, "is-none");
 			shown++;
 		}
 		if (shown === 0) sec.createDiv({ cls: "a4p-hub-none", text: "해당하는 값이 없습니다" });
 	}
 
-	private valueRow(parent: HTMLElement, axis: AxisId, value: string, label: string, n: number, extra = ""): void {
+	/**
+	 * D에서 값을 고르면 그 줄 바로 아래에 펼치는 목록 — 더 고른 값(켜진 채)과, 지금 결과에서 함께 쓰인 값(많은 순).
+	 * 목록 전체가 다시 줄 서지 않고 누른 자리에서 이어서 좁힐 수 있다. 숫자는 누르면 나올 노트 수.
+	 */
+	private coSub(into: HTMLElement, res: QueryResult, anchor: string): void {
+		const axis: AxisId = "D";
+		const tax = this.store.taxonomy;
+		const filter = this.session.filter.axes[axis];
+		const counts = res.facets.axes[axis];
+		const sub = into.createDiv({ cls: "a4p-hub-sub is-co" });
+		const total = res.hits.length;
+		const cands = Array.from(counts.entries()).filter(([v, n]) => v !== EMPTY && n > 0 && n < total && !filter.include.includes(v) && !filter.exclude.includes(v));
+		cands.sort((a, b) => b[1] - a[1] || compareKo(a[0], b[0]));
+		const others = filter.include.filter((v) => v !== anchor && v !== EMPTY);
+		sub.createDiv({
+			cls: "a4p-hub-sub-head",
+			text: cands.length > 0 ? "함께 쓰인 값 — 누르면 더 좁히기" : others.length > 0 ? "더 좁힐 값이 없습니다" : "함께 쓰인 다른 값이 없습니다",
+		});
+		const extra = (v: string) => (tax.axisOf.get(v) === axis ? "" : "is-unknown");
+		for (const v of others) this.valueRow(sub, axis, v, v, counts.get(v) ?? 0, extra(v), "s");
+		const open = this.session.expanded.has("D-co");
+		const visible = open ? cands : cands.slice(0, SUB_VALUES);
+		for (const [v, n] of visible) this.valueRow(sub, axis, v, v, n, extra(v), "s");
+		this.moreRow(sub, "D-co", cands.length, visible.length);
+	}
+
+	private valueRow(parent: HTMLElement, axis: AxisId, value: string, label: string, n: number, extra = "", zone = "m"): void {
 		const filter = this.session.filter.axes[axis];
 		const el = parent.createDiv({ cls: `a4p-hub-fv ${extra}`.trim() });
-		el.toggleClass("is-on", filter.include.includes(value));
-		el.toggleClass("is-off", filter.exclude.includes(value));
+		const on = filter.include.includes(value);
+		const offNow = filter.exclude.includes(value);
+		el.toggleClass("is-on", on);
+		el.toggleClass("is-off", offNow);
+		el.toggleClass("is-zero", n === 0 && !on && !offNow);
 		// 값 노트는 있지만 속성값 대시보드(정본 목록)에는 없는 값 — 누가 지어낸 값일 수 있다
 		const off = value !== EMPTY && extra !== "is-unknown" && offCanon(this.store.taxonomy.canon, axis, value);
 		el.toggleClass("is-offlist", off);
@@ -665,8 +814,10 @@ export class HubUI extends Component {
 				? "PKM 폴더에 값 노트가 없는 값입니다 · 누르면 고르기 · 우클릭하면 할 일"
 				: off
 					? "속성값 대시보드에 없는 값입니다(값 노트는 있음) · 누르면 고르기 · 우클릭하면 할 일"
-					: `누르면 고르기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
-		this.bindValue(el, axis, value);
+					: n === 0 && !on && !offNow
+						? "지금 조건에서는 이 값을 가진 노트가 없습니다"
+						: `누르면 고르기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
+		this.bindValue(el, axis, value, zone);
 	}
 
 	/** 값 줄의 「⋯」 — 값 노트 보기 · 이름 바꾸기 · 합치기 */
@@ -693,7 +844,7 @@ export class HubUI extends Component {
 			f.axes[axis].include = [value];
 			f.axes[axis].exclude = [];
 		})));
-		menu.addItem((it) => it.setTitle("빼고 보기").setIcon("filter-x").onClick(() => this.mutate((f) => toggleExclude(f, axis, value))));
+		menu.addItem((it) => it.setTitle("빼고 보기").setIcon("filter-x").onClick(() => this.pick(axis, value, true)));
 		menu.addSeparator();
 		if (actions.locked) {
 			menu.addItem((it) => it.setTitle("값 관리가 잠겨 있습니다 (설정에서 풀기)").setIcon("lock").setDisabled(true));
@@ -715,10 +866,12 @@ export class HubUI extends Component {
 		menu.showAtMouseEvent(e);
 	}
 
-	private bindValue(el: HTMLElement, axis: AxisId, value: string): void {
+	/** zone: 본 목록의 줄(m)인지 펼친 목록의 줄(s)인지 — 같은 값이 두 곳에 보일 때 누른 쪽을 붙들려고 가른다 */
+	private bindValue(el: HTMLElement, axis: AxisId, value: string, zone = "m"): void {
+		el.dataset.key = `${zone}|${axis}|${value}`;
 		el.addEventListener("click", (e) => {
-			if (e.altKey) this.mutate((f) => toggleExclude(f, axis, value));
-			else this.mutate((f) => toggleInclude(f, axis, value));
+			this.pinTo(el);
+			this.pick(axis, value, e.altKey);
 		});
 		// 우클릭 · 길게 누르기는 차림표를 연다(빼고 보기도 그 안에 있다) — 옵시디언의 다른 곳과 같은 약속
 		el.addEventListener("contextmenu", (e) => {
@@ -743,6 +896,7 @@ export class HubUI extends Component {
 		const sec = parent.createDiv({ cls: "a4p-hub-ax is-more" });
 		sec.createDiv({ cls: "a4p-hub-ax-head" }).createSpan({ cls: "a4p-hub-ax-name", text: "더 좁히기" });
 
+		// 받은 차례를 그대로 지킨다 — 고른 것을 맨 위로 올리면 누른 줄이 자리를 옮겨 다음 것을 다시 찾아야 한다
 		const simple = <K extends string | number>(
 			key: string,
 			title: string,
@@ -751,35 +905,32 @@ export class HubUI extends Component {
 			isOn: (k: K) => boolean,
 			label: (k: K) => string,
 			onClick: (k: K) => void,
-			/** 고른 것을 맨 위로 올리지 않고 받은 순서를 지킨다(폴더처럼 자리가 정해진 목록) */
-			keepOrder = false,
 		) => {
 			if (entries.length === 0) return;
 			sec.createDiv({ cls: "a4p-hub-subhead", text: title });
 			const expanded = this.session.expanded.has(key);
-			const on = entries.filter(([k]) => isOn(k));
-			const rest = entries.filter(([k]) => !isOn(k));
-			const visible = keepOrder
-				? expanded
-					? entries
-					: entries.filter(([k], i) => i < top || isOn(k))
-				: expanded
-					? [...on, ...rest]
-					: [...on, ...rest.slice(0, Math.max(0, top - on.length))];
+			const visible = expanded ? entries : entries.filter(([k], i) => i < top || isOn(k));
 			const box = sec.createDiv({ cls: expanded ? "a4p-hub-scroll" : "" });
+			if (expanded) box.dataset.box = key;
 			for (const [k, n] of visible) {
 				const el = box.createDiv({ cls: "a4p-hub-fv" });
 				el.toggleClass("is-on", isOn(k));
+				el.toggleClass("is-zero", n === 0 && !isOn(k));
+				el.dataset.key = `m|${key}|${k}`;
 				el.createSpan({ cls: "a4p-hub-fv-label", text: label(k) });
 				el.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
-				el.addEventListener("click", () => onClick(k));
+				el.addEventListener("click", () => {
+					this.pinTo(el);
+					onClick(k);
+				});
 			}
 			this.moreRow(sec, key, entries.length, visible.length);
 		};
 
-		// 폴더는 탐색기처럼 번호순(000 → 900) → 나머지 이름순. 번호 붙은 폴더는 접어도 모두 보인다(12개까지)
-		const folders = Array.from(res.facets.folders.entries());
-		for (const d of f.folders) if (!res.facets.folders.has(d)) folders.push([d, 0]);
+		// 폴더는 탐색기처럼 번호순(000 → 900) → 나머지 이름순. 번호 붙은 폴더는 접어도 모두 보인다(12개까지).
+		// 어떤 줄이 있는지는 값 조건과 상관없이 정한다(0이면 흐리게) — 값을 고를 때마다 줄이 들고 나지 않게
+		const folderKeys = new Set<string>([...res.uni.folders.keys(), ...f.folders]);
+		const folders: [string, number][] = Array.from(folderKeys, (k) => [k, res.facets.folders.get(k) ?? 0]);
 		folders.sort((a, b) => compareFolders(a[0], b[0]));
 		const numbered = folders.filter(([k]) => isNumberedFolder(k)).length;
 		simple(
@@ -790,20 +941,23 @@ export class HubUI extends Component {
 			(k) => f.folders.includes(k),
 			(k) => `📁 ${k || "볼트 맨 위"}`,
 			(k) => this.mutate((x) => toggleFolder(x, k)),
-			true,
 		);
 
-		const years = Array.from(res.facets.years.entries()).sort((a, b) => b[0] - a[0]);
-		for (const y of f.years) if (!res.facets.years.has(y)) years.push([y, 0]);
+		const yearKeys = new Set<number>([...res.uni.years.keys(), ...f.years]);
+		const years: [number, number][] = Array.from(yearKeys, (k) => [k, res.facets.years.get(k) ?? 0]);
+		years.sort((a, b) => b[0] - a[0]);
 		simple("year", "연도", years, TOP_YEARS, (k) => f.years.includes(k), (k) => `🗓 ${k}`, (k) => this.mutate((x) => toggleYear(x, k)));
 
-		const tags = Array.from(res.facets.tags.entries()).sort((a, b) => b[1] - a[1] || compareKo(a[0], b[0]));
-		for (const t of f.tags) if (!res.facets.tags.has(t)) tags.push([t, 0]);
+		// 태그의 차례 = 태그 조건을 빼고 센 수(많은 순) — 태그를 골라도 차례가 바뀌지 않는다. 숫자는 누르면 나올 노트 수
+		const tagBase = res.base.tags;
+		const tagKeys = Array.from(tagBase.keys()).sort((a, b) => (tagBase.get(b) ?? 0) - (tagBase.get(a) ?? 0) || compareKo(a, b));
+		for (const t of f.tags) if (!tagBase.has(t)) tagKeys.push(t);
+		const tags: [string, number][] = tagKeys.map((t) => [t, res.facets.tags.get(t) ?? 0]);
 		simple("tags", "태그", tags.slice(0, 300), TOP_TAGS, (k) => f.tags.includes(k), (k) => `#${k}`, (k) => this.mutate((x) => toggleTag(x, k)));
 		if (tags.length > TOP_TAGS) {
 			const find = sec.createDiv({ cls: "a4p-hub-more", text: "태그 찾기…" });
 			find.addEventListener("click", () => {
-				const items: PickItem[] = tags.map(([t, n]) => ({ value: t, label: `#${t}`, hint: n.toLocaleString() }));
+				const items: PickItem[] = tags.filter(([, n]) => n > 0).map(([t, n]) => ({ value: t, label: `#${t}`, hint: n.toLocaleString() }));
 				new ListPicker(this.app, "태그 찾기 — 지금 결과에 있는 태그", items, (it) => this.mutate((x) => toggleTag(x, it.value))).open();
 			});
 		}
@@ -816,7 +970,7 @@ export class HubUI extends Component {
 			hint: [e.group, (counts.get(e.value) ?? 0).toLocaleString()].filter(Boolean).join(" · "),
 		}));
 		new ListPicker(this.app, `${this.axisName(axis)} 값 찾기 — PKM 폴더의 값 안에서`, items, (it) => {
-			if (!this.session.filter.axes[axis].include.includes(it.value)) this.mutate((f) => toggleInclude(f, axis, it.value));
+			if (!this.session.filter.axes[axis].include.includes(it.value)) this.pick(axis, it.value);
 		}).open();
 	}
 
@@ -906,23 +1060,136 @@ export class HubUI extends Component {
 		if (!res || res.co.length === 0 || isEmptyFilter(this.session.filter) || res.hits.length < 2) return;
 		const label = el.createSpan({ cls: "a4p-hub-rowlabel a4p-hub-co-label", text: "함께 쓰인 값" });
 		label.title = "지금 결과의 노트들이 함께 가진 값 — 누르면 조건에 더해 더 좁힙니다";
+		// 축마다 한 줄(World · Outcome · Route · D 차례), 줄 안에서는 많은 순 — 섞여 있으면 찾는 값이 어느 축인지부터 가려야 한다
+		const grid = el.createDiv({ cls: "a4p-hub-cogrid" });
+		for (const axis of AXES) {
+			const list = res.co.filter((c) => c.axis === axis);
+			if (list.length === 0) continue;
+			const line = grid.createDiv({ cls: `a4p-hub-coline is-${axis}` });
+			line.createSpan({ cls: "a4p-hub-coaxis", text: `${AXIS_ICON[axis]} ${this.axisName(axis)}` }).title = AXIS_KOR[axis];
+			const chips = line.createDiv({ cls: "a4p-hub-chips" });
+			// 좁은 칸에서 목록을 밀어내지 않게 처음에는 몇 개만 — 나머지는 「+N」으로 그 축만 펼친다
+			const key = `co-${axis}`;
+			const expanded = this.session.expanded.has(key);
+			const visible = expanded ? list : list.slice(0, CO_VISIBLE);
+			for (const c of visible) {
+				const chip = this.chip(chips, `is-${c.axis} is-co`, c.value, null, () => this.pick(c.axis, c.value), "누르면 조건에 더하기");
+				chip.createSpan({ cls: "a4p-hub-chip-n", text: c.count.toLocaleString() });
+			}
+			if (list.length > CO_VISIBLE) {
+				const more = chips.createSpan({ cls: "a4p-hub-clear", text: expanded ? "접기" : `+${list.length - CO_VISIBLE}` });
+				more.title = expanded ? "접기" : `${this.axisName(axis)} 값 더 보기`;
+				more.addEventListener("click", () => {
+					if (expanded) this.session.expanded.delete(key);
+					else this.session.expanded.add(key);
+					this.renderCo();
+				});
+			}
+		}
+	}
+
+	// ── 즐겨찾기 ──────────────────────────────────────────
+
+	/**
+	 * 맨 위 줄 — 이름 붙여 둔 조합을 한 번에 부른다. 지금 조건과 같은 조합이면 켜진 모양.
+	 * 담아 둔 것이 없고 지금 조건도 비어 있으면 줄을 그리지 않는다.
+	 */
+	private renderFav(): void {
+		const el = this.favEl;
+		el.empty();
+		const views = this.plugin.settings.savedViews;
+		const f = this.session.filter;
+		const at = findFavorite(views, f);
+		const canAdd = at < 0 && !isEmptyFilter(favoriteFilter(f));
+		if (views.length === 0 && !canAdd) return;
+		el.createSpan({ cls: "a4p-hub-rowlabel", text: "즐겨찾기" });
 		const chips = el.createDiv({ cls: "a4p-hub-chips" });
-		// 좁은 칸에서 목록을 밀어내지 않게 처음에는 몇 개만 — 나머지는 「+N」으로 펼친다
-		const expanded = this.session.expanded.has("co");
-		const visible = expanded ? res.co : res.co.slice(0, CO_VISIBLE);
-		for (const c of visible) {
-			const chip = this.chip(chips, `is-${c.axis} is-co`, c.value, null, () => this.mutate((f) => toggleInclude(f, c.axis, c.value)), "누르면 조건에 더하기");
-			chip.createSpan({ cls: "a4p-hub-chip-n", text: String(c.count) });
-		}
-		if (res.co.length > CO_VISIBLE) {
-			const more = chips.createSpan({ cls: "a4p-hub-clear", text: expanded ? "접기" : `+${res.co.length - CO_VISIBLE}` });
-			more.title = expanded ? "함께 쓰인 값 접기" : "함께 쓰인 값 더 보기";
-			more.addEventListener("click", () => {
-				if (expanded) this.session.expanded.delete("co");
-				else this.session.expanded.add("co");
-				this.renderCo();
+		views.forEach((v, i) => {
+			const chip = chips.createSpan({ cls: "a4p-hub-fav" });
+			chip.toggleClass("is-on", i === at);
+			setIcon(chip.createSpan({ cls: "a4p-hub-fav-star" }), "star");
+			chip.createSpan({ cls: "a4p-hub-fav-name", text: v.name });
+			chip.title = `${describeFilter(v.filter, this.store.taxonomy) || v.name}\n${i === at ? "지금 이 조합입니다 · 다시 누르면 조건 지우기" : "누르면 이 조합으로"} · 우클릭하면 이름 바꾸기 · 옮기기 · 빼기`;
+			chip.addEventListener("click", () => {
+				if (i === at) {
+					this.inputEl.value = "";
+					this.mutate((x) => Object.assign(x, emptyFilter()));
+				} else this.plugin.applyFilter(cloneFilter(v.filter));
 			});
+			chip.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				this.favMenu(e, i);
+			});
+		});
+		if (canAdd) {
+			const add = chips.createSpan({ cls: "a4p-hub-fav is-add" });
+			setIcon(add.createSpan({ cls: "a4p-hub-fav-star" }), "star");
+			add.createSpan({ cls: "a4p-hub-fav-name", text: "지금 조합 담기" });
+			add.title = "지금 걸어 둔 조건 조합에 이름을 붙여 즐겨찾기에 담습니다";
+			add.addEventListener("click", () => this.saveFavorite());
 		}
+	}
+
+	private async setFavorites(next: SavedView[], message: string): Promise<void> {
+		this.plugin.settings.savedViews = next;
+		await this.plugin.saveSettings(false);
+		this.renderFav();
+		this.plugin.notice(message);
+	}
+
+	private favMenu(e: MouseEvent, index: number): void {
+		const views = this.plugin.settings.savedViews;
+		const v = views[index];
+		if (!v) return;
+		const now = favoriteFilter(this.session.filter);
+		const same = findFavorite(views, this.session.filter) === index;
+		const menu = new Menu().setUseNativeMenu(false);
+		menu.addItem((it) => it.setTitle("이름 바꾸기…").setIcon("text-cursor-input").onClick(() => this.renameFavoriteAt(index)));
+		menu.addItem((it) =>
+			it
+				.setTitle("지금 조합으로 바꿔 담기")
+				.setIcon("replace")
+				.setDisabled(same || isEmptyFilter(now))
+				.onClick(() => void this.setFavorites(replaceFavorite(views, index, now), `즐겨찾기 「${v.name}」의 조합을 지금 조건으로 바꿨습니다`)),
+		);
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle("앞으로 옮기기")
+				.setIcon("arrow-left")
+				.setDisabled(index === 0)
+				.onClick(() => void this.setFavorites(moveFavorite(views, index, -1), `「${v.name}」을(를) 앞으로 옮겼습니다`)),
+		);
+		menu.addItem((it) =>
+			it
+				.setTitle("뒤로 옮기기")
+				.setIcon("arrow-right")
+				.setDisabled(index === views.length - 1)
+				.onClick(() => void this.setFavorites(moveFavorite(views, index, 1), `「${v.name}」을(를) 뒤로 옮겼습니다`)),
+		);
+		menu.addSeparator();
+		menu.addItem((it) =>
+			it
+				.setTitle("즐겨찾기에서 빼기")
+				.setIcon("star-off")
+				.setWarning(true)
+				.onClick(() => void this.setFavorites(removeFavorite(views, index), `즐겨찾기에서 뺐습니다: ${v.name} (노트는 그대로입니다)`)),
+		);
+		menu.showAtMouseEvent(e);
+	}
+
+	private renameFavoriteAt(index: number): void {
+		const views = this.plugin.settings.savedViews;
+		const v = views[index];
+		if (!v) return;
+		new NameModal(this.app, {
+			title: "즐겨찾기 이름 바꾸기",
+			lines: [describeFilter(v.filter, this.store.taxonomy)],
+			initial: v.name,
+			cta: "바꾸기",
+			validate: (name) => favoriteNameProblem(this.plugin.settings.savedViews, name, index),
+			onSubmit: async (name) => this.setFavorites(renameFavorite(this.plugin.settings.savedViews, index, name), `즐겨찾기 이름을 바꿨습니다: ${name.trim()}`),
+		}).open();
 	}
 
 	private renderList(atLeast: number): void {
@@ -1177,7 +1444,7 @@ export class HubUI extends Component {
 					`is-${axis}${known ? (offCanon(this.store.taxonomy.canon, axis, v) ? " is-offlist" : "") : " is-unknown"}`,
 					v,
 					editable ? () => edit([{ kind: "remove", axis, value: v }], `${v} 빼기`) : null,
-					known || !editable ? () => this.mutate((f) => toggleInclude(f, axis, v)) : (e) => this.fixMenu(e, path, axis, v, false),
+					known || !editable ? () => this.pick(axis, v) : (e) => this.fixMenu(e, path, axis, v, false),
 					known ? (offCanon(this.store.taxonomy.canon, axis, v) ? "속성값 대시보드에 없는 값 — 누르면 이 값으로 좁히기" : on ? "조건에서 빼기" : "이 값으로 좁히기") : editable ? "PKM 폴더에 값 노트가 없는 값 — 누르면 고칠 방법" : "PKM 폴더에 값 노트가 없는 값",
 				);
 				chip.toggleClass("is-on", on);
@@ -1266,7 +1533,7 @@ export class HubUI extends Component {
 				.onClick(() => void actions.now(path, [{ kind: "remove", axis, value }], `${value} 빼기`)),
 		);
 		if (!plain) {
-			menu.addItem((it) => it.setTitle("이 값으로 좁히기").setIcon("filter").onClick(() => this.mutate((f) => toggleInclude(f, axis, value))));
+			menu.addItem((it) => it.setTitle("이 값으로 좁히기").setIcon("filter").onClick(() => this.pick(axis, value)));
 		}
 		menu.showAtMouseEvent(e);
 	}
@@ -1656,7 +1923,7 @@ export class HubUI extends Component {
 			sorted: this.sorted,
 			filter: session.filter,
 			axisName: (axis) => this.axisName(axis),
-			toggleValue: (axis, value) => this.mutate((f) => toggleInclude(f, axis, value)),
+			toggleValue: (axis, value) => this.pick(axis, value),
 			pickPair: (rowAxis, row, colAxis, col) => {
 				session.view = "list";
 				this.mutate((f) => {
@@ -1692,57 +1959,49 @@ export class HubUI extends Component {
 		};
 	}
 
-	// ── 저장한 보기 ────────────────────────────────────────
+	// ── 즐겨찾기 차림표(위쪽 책갈피 단추) ───────────────────
 
 	private viewsMenu(e: MouseEvent): void {
-		const settings = this.plugin.settings;
+		const views = this.plugin.settings.savedViews;
+		const at = findFavorite(views, this.session.filter);
 		const menu = new Menu().setUseNativeMenu(false);
-		for (const v of settings.savedViews) {
+		views.forEach((v, i) => {
 			menu.addItem((it) =>
 				it
 					.setTitle(v.name)
-					.setIcon("bookmark")
+					.setIcon("star")
+					.setChecked(i === at)
 					.onClick(() => this.plugin.applyFilter(cloneFilter(v.filter))),
 			);
-		}
-		if (settings.savedViews.length === 0) menu.addItem((it) => it.setTitle("저장한 보기가 없습니다").setDisabled(true));
+		});
+		if (views.length === 0) menu.addItem((it) => it.setTitle("담아 둔 즐겨찾기가 없습니다").setDisabled(true));
 		menu.addSeparator();
 		menu.addItem((it) =>
 			it
-				.setTitle("지금 조건을 저장…")
+				.setTitle(at >= 0 ? "지금 조합은 이미 담겨 있습니다" : "지금 조합 담기…")
 				.setIcon("plus")
-				.setDisabled(isEmptyFilter(this.session.filter))
-				.onClick(() => this.saveView()),
+				.setDisabled(at >= 0 || isEmptyFilter(favoriteFilter(this.session.filter)))
+				.onClick(() => this.saveFavorite()),
 		);
-		for (const v of settings.savedViews) {
-			menu.addItem((it) =>
-				it
-					.setTitle(`빼기: ${v.name}`)
-					.setIcon("x")
-					.onClick(async () => {
-						settings.savedViews = settings.savedViews.filter((x) => x !== v);
-						await this.plugin.saveSettings(false);
-						this.plugin.notice(`저장한 보기에서 뺐습니다: ${v.name}`);
-					}),
-			);
-		}
 		menu.showAtMouseEvent(e);
 	}
 
-	private saveView(): void {
-		const settings = this.plugin.settings;
-		const filter = cloneFilter(this.session.filter);
+	private saveFavorite(): void {
+		const views = this.plugin.settings.savedViews;
+		if (views.length >= FAVORITES_MAX) {
+			this.plugin.notice(`즐겨찾기는 ${FAVORITES_MAX}개까지 담을 수 있습니다 — 안 쓰는 것을 우클릭해 빼 주세요.`);
+			return;
+		}
+		const filter = favoriteFilter(this.session.filter);
+		const lines = ["이름을 붙여 두면 위쪽 즐겨찾기 줄에서 한 번에 부를 수 있습니다."];
+		if (this.session.filter.scope) lines.push("탐색기에서 고른 묶음은 즐겨찾기에 담기지 않습니다(값 · 태그 · 폴더 · 연도 · 찾는 글자만).");
 		new NameModal(this.app, {
-			title: "지금 조건을 저장",
-			lines: ["이름을 붙여 두면 책갈피 단추나 명령 「저장한 보기 열기」로 다시 부를 수 있습니다."],
-			initial: describeFilter(filter, this.store.taxonomy).slice(0, 60),
-			cta: "저장",
-			validate: (name) => (!name ? "이름을 적어 주세요." : settings.savedViews.some((v) => v.name === name) ? "같은 이름의 보기가 이미 있습니다." : null),
-			onSubmit: async (name) => {
-				settings.savedViews = [...settings.savedViews, { name, filter }];
-				await this.plugin.saveSettings(false);
-				this.plugin.notice(`보기를 저장했습니다: ${name}`);
-			},
+			title: "지금 조합을 즐겨찾기에 담기",
+			lines,
+			initial: describeFilter(filter, this.store.taxonomy).slice(0, 40),
+			cta: "담기",
+			validate: (name) => favoriteNameProblem(this.plugin.settings.savedViews, name),
+			onSubmit: async (name) => this.setFavorites(addFavorite(this.plugin.settings.savedViews, name, filter), `즐겨찾기에 담았습니다: ${name.trim()}`),
 		}).open();
 	}
 
@@ -1961,11 +2220,12 @@ export class HubUI extends Component {
 			for (const a of q.adds) {
 				const list = a.exclude ? f.axes[a.axis].exclude : f.axes[a.axis].include;
 				if (list.includes(a.value)) continue;
-				if (a.exclude) toggleExclude(f, a.axis, a.value);
-				else toggleInclude(f, a.axis, a.value);
+				if (a.exclude) pickExclude(f, a.axis, a.value, this.store.taxonomy);
+				else pickInclude(f, a.axis, a.value, this.store.taxonomy);
 			}
 			for (const t of q.tags) if (!f.tags.includes(t)) f.tags.push(t);
 			f.text = q.text;
+			for (const v of f.axes.W.include) this.openGroupOf(v);
 		});
 		if (q.unresolved.length > 0) this.plugin.notice(`맞는 값을 찾지 못했습니다: ${q.unresolved.join(" ")}`);
 		return true;

@@ -250,7 +250,7 @@ body {
 }
 
 .a4p-hub-fv.is-group .a4p-hub-fv-label {
-	font-weight: var(--font-medium);
+	font-weight: var(--font-semibold);
 }
 
 .a4p-hub-fv.is-none .a4p-hub-fv-label,
@@ -264,21 +264,123 @@ body {
 	font-style: normal;
 }
 
+/* ── World: 대분류 ↔ 하위 값 ──
+   대분류 줄은 굵게, 펼친 영역은 한 덩어리(옅은 바탕 + 테두리)로, 하위 값은 들여쓰고 왼쪽에 축 색 세로줄.
+   대분류와 하위 값이 같은 모양이면 어디까지가 한 영역인지 읽히지 않는다. */
+
+.a4p-hub-grp {
+	border-radius: var(--radius-m);
+	border: 1px solid transparent;
+}
+
+.a4p-hub-grp.is-open {
+	margin: 3px 0 6px;
+	padding-bottom: 4px;
+	background: rgba(var(--hub-w), 0.06);
+	border-color: rgba(var(--hub-w), 0.22);
+}
+
+.a4p-hub-fv.is-group {
+	padding-top: 4px;
+	padding-bottom: 4px;
+}
+
+.a4p-hub-fv.is-group .a4p-hub-fv-n {
+	color: var(--text-normal);
+	font-weight: var(--font-medium);
+}
+
 .a4p-hub-caret {
-	width: 14px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-left: -3px;
 	flex-shrink: 0;
-	color: var(--text-faint);
-	text-align: center;
+	border-radius: var(--radius-s);
+	color: var(--text-muted);
+	transition: transform 0.12s ease;
+}
+
+.a4p-hub-caret .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.a4p-hub-grp.is-open > .a4p-hub-fv > .a4p-hub-caret {
+	transform: rotate(90deg);
 }
 
 .a4p-hub-caret:hover {
 	color: var(--text-normal);
+	background: var(--background-modifier-border);
+}
+
+/* 접힌 영역 안에 고른 값이 있다 — 대분류 줄에 점선 테두리와 「N개 고름」 */
+.a4p-hub-fv.is-group.is-part {
+	border-color: var(--interactive-accent);
+	border-style: dashed;
+}
+
+.a4p-hub-fv-badge {
+	flex-shrink: 0;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: hsla(var(--interactive-accent-hsl), 0.22);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
 }
 
 .a4p-hub-sub {
-	margin-left: 14px;
-	border-left: 1px solid var(--background-modifier-border);
-	padding-left: 4px;
+	margin: 1px 4px 0 15px;
+	padding-left: 5px;
+	border-left: 2px solid rgba(var(--hub-w), 0.4);
+}
+
+.a4p-hub-sub .a4p-hub-fv {
+	padding-top: 2px;
+	padding-bottom: 2px;
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-sub .a4p-hub-none {
+	padding: 2px 7px;
+	font-size: var(--font-ui-smaller);
+}
+
+/* 대분류를 고른 동안 — 그 아래 값은 모두 든 것이라 옅게 칠한다(하나를 누르면 그 값만 남는다) */
+.a4p-hub-sub.is-covered .a4p-hub-fv:not(.is-off):not(.is-zero) {
+	background: hsla(var(--interactive-accent-hsl), 0.08);
+}
+
+/* 지금 조건에서는 노트가 없는 값 — 줄은 그 자리에 두고 흐리게만(없애면 아래 줄이 당겨 올라와 자리를 잃는다) */
+.a4p-hub-fv.is-zero {
+	opacity: 0.42;
+}
+
+.a4p-hub-fv.is-zero:hover {
+	opacity: 0.7;
+}
+
+/* D에서 고른 값 바로 아래 — 함께 쓰인 값(이어서 좁히기) */
+.a4p-hub-sub.is-co {
+	margin: 2px 4px 6px 15px;
+	padding: 3px 0 4px 5px;
+	border-left-color: rgba(var(--hub-d), 0.55);
+	border-radius: 0 var(--radius-s) var(--radius-s) 0;
+	background: rgba(var(--hub-d), 0.07);
+}
+
+.a4p-hub-sub-head {
+	padding: 1px 7px 3px;
+	color: var(--hub-d-ink);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-railpad {
+	flex-shrink: 0;
 }
 
 .a4p-hub-scroll {
@@ -488,6 +590,110 @@ body {
 	padding-top: 3px;
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
+}
+
+/* 함께 쓰인 값 — 축마다 한 줄. 축 이름 칸의 폭을 맞춰 칩이 같은 자리에서 시작한다 */
+.a4p-hub-cogrid {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 4px 10px;
+	flex: 1;
+	min-width: 0;
+}
+
+.a4p-hub-coline {
+	display: contents;
+}
+
+.a4p-hub-coaxis {
+	padding-top: 3px;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	white-space: nowrap;
+}
+
+.a4p-hub-coline.is-W .a4p-hub-coaxis { color: var(--hub-w-ink); }
+.a4p-hub-coline.is-O .a4p-hub-coaxis { color: var(--hub-o-ink); }
+.a4p-hub-coline.is-R .a4p-hub-coaxis { color: var(--hub-r-ink); }
+.a4p-hub-coline.is-D .a4p-hub-coaxis { color: var(--hub-d-ink); }
+
+/* ── 즐겨찾기 줄 — 이름 붙여 둔 조합. 「지금 조건」 위 ── */
+
+.a4p-hub-favs {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 14px 0;
+	flex-shrink: 0;
+}
+
+.a4p-hub-favs:empty {
+	display: none;
+}
+
+.a4p-hub-favs > .a4p-hub-chips {
+	flex: 1;
+}
+
+.a4p-hub-fav {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 260px;
+	padding: 2px 10px 2px 7px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	background: var(--background-secondary);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.a4p-hub-fav:hover {
+	border-color: var(--text-muted);
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-fav-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-fav-star {
+	display: inline-flex;
+	flex-shrink: 0;
+	color: var(--hub-y-ink);
+}
+
+.a4p-hub-fav-star .svg-icon {
+	width: 13px;
+	height: 13px;
+}
+
+/* 지금 조건이 이 조합이다 — 별을 채우고 테두리를 진하게 */
+.a4p-hub-fav.is-on {
+	border-color: rgb(var(--hub-y));
+	background: rgba(var(--hub-y), 0.2);
+	font-weight: var(--font-medium);
+}
+
+.a4p-hub-fav.is-on .a4p-hub-fav-star .svg-icon {
+	fill: currentColor;
+}
+
+.a4p-hub-fav.is-add {
+	border-style: dashed;
+	background: transparent;
+	color: var(--text-muted);
+}
+
+.a4p-hub-fav.is-add .a4p-hub-fav-star {
+	color: var(--text-faint);
+}
+
+.a4p-hub-fav.is-add:hover {
+	color: var(--text-normal);
 }
 
 .a4p-hub-list {

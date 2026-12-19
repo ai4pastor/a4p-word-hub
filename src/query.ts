@@ -145,6 +145,91 @@ export function toggleExclude(f: FilterState, axis: AxisId, value: string): void
 	a.exclude = toggle(a.exclude, value);
 }
 
+// ── 묶음(World 대분류 ↔ 하위 값)을 아는 고르기 ────────────
+
+function membersOf(tax: Taxonomy, group: string): string[] {
+	return tax.entries.W.filter((e) => e.group === group).map((e) => e.value);
+}
+
+function isGroupName(tax: Taxonomy, value: string): boolean {
+	return tax.groups.W.includes(value);
+}
+
+/**
+ * 값을 눌러 고른다 — World는 대분류와 하위 값의 관계를 따른다.
+ * - 하위 값을 고르면 그 대분류는 풀린다(「그 영역 전체」 → 「그 값만」). 대분류가 켜진 채면 「또는」이라 전체가 그대로 나온다.
+ * - 대분류를 고르면 그 아래에서 따로 골라 둔 값은 풀린다(전체가 덮는다). 「빼고 보기」로 둔 하위 값은 남는다(전체에서 그것만 빼고).
+ * - 이미 고른 값을 다시 누르면 그 값만 풀린다.
+ */
+export function pickInclude(f: FilterState, axis: AxisId, value: string, tax: Taxonomy): void {
+	const a = f.axes[axis];
+	const wasOn = a.include.includes(value);
+	toggleInclude(f, axis, value);
+	if (wasOn || axis !== "W" || value === EMPTY) return;
+	const parent = tax.byValue.W.get(value)?.group ?? "";
+	if (parent) {
+		a.include = a.include.filter((v) => v !== parent);
+		a.exclude = a.exclude.filter((v) => v !== parent);
+	} else if (isGroupName(tax, value)) {
+		const kids = new Set(membersOf(tax, value));
+		a.include = a.include.filter((v) => !kids.has(v));
+	}
+}
+
+/** 값을 빼고 본다 — 대분류를 빼면 그 아래 값에 걸어 둔 조건은 뜻이 없어 함께 풀린다 */
+export function pickExclude(f: FilterState, axis: AxisId, value: string, tax: Taxonomy): void {
+	const a = f.axes[axis];
+	const wasOff = a.exclude.includes(value);
+	toggleExclude(f, axis, value);
+	if (wasOff || axis !== "W" || value === EMPTY) return;
+	if (isGroupName(tax, value)) {
+		const kids = new Set(membersOf(tax, value));
+		a.include = a.include.filter((v) => !kids.has(v));
+		a.exclude = a.exclude.filter((v) => !kids.has(v));
+	}
+}
+
+/**
+ * 밖에서 들어온 조건(예전 판이 저장한 것 · 즐겨찾기 · 글자 입력)을 같은 약속으로 다듬는다. 결과는 바뀌지 않는다.
+ * 「또는」이면 대분류가 하위 값을 덮으니 하위 값을, 「모두」면 하위 값이 더 좁으니 대분류를 뺀다. 바꾼 것이 있으면 true.
+ */
+export function tidyFilter(f: FilterState, tax: Taxonomy): boolean {
+	const a = f.axes.W;
+	const before = a.include.length + a.exclude.length;
+	for (const g of a.exclude.filter((v) => isGroupName(tax, v))) {
+		const kids = new Set(membersOf(tax, g));
+		a.include = a.include.filter((v) => !kids.has(v));
+		a.exclude = a.exclude.filter((v) => !kids.has(v));
+	}
+	for (const g of a.include.filter((v) => isGroupName(tax, v))) {
+		const kids = new Set(membersOf(tax, g));
+		if (!a.include.some((v) => kids.has(v))) continue;
+		if (a.mode === "all") a.include = a.include.filter((v) => v !== g);
+		else a.include = a.include.filter((v) => !kids.has(v));
+	}
+	return a.include.length + a.exclude.length !== before;
+}
+
+/**
+ * 조건을 견줄 열쇠 — 고른 순서가 달라도 같은 조합이면 같다(즐겨찾기가 지금 조건과 같은지 볼 때).
+ * 값이 하나뿐인 축의 「또는 / 모두」는 결과가 같아 넣지 않는다.
+ */
+export function filterKey(f: FilterState): string {
+	const sorted = (list: string[]): string[] => list.slice().sort();
+	return JSON.stringify([
+		AXES.map((x) => {
+			const a = f.axes[x];
+			return [sorted(a.include), sorted(a.exclude), a.include.length > 1 ? a.mode : ""];
+		}),
+		sorted(f.tags),
+		sorted(f.folders),
+		f.years.slice().sort((p, q) => p - q),
+		f.text.trim(),
+		f.issue ?? "",
+		f.scope ? [f.scope.label, sorted(f.scope.folders), sorted(f.scope.files)] : null,
+	]);
+}
+
 export function toggleTag(f: FilterState, tag: string): void {
 	f.tags = toggle(f.tags, tag);
 }
@@ -502,8 +587,16 @@ export interface CoValue {
 
 export interface QueryResult {
 	hits: NoteRecord[];
+	/** 값 옆 숫자 — 누르면 나올 노트 수(「또는」 축은 자기 축 조건만 빼고, 「모두」 축은 지금 결과 안에서) */
 	facets: Facets;
-	/** 결과 노트들이 함께 가진 값(조건에 든 값은 뺌), 많은 순 */
+	/**
+	 * 그 칸의 조건만 빼고 센 수(「모두」 칸도). 왼쪽 목록의 줄 세우기 · 무엇을 보일지에 쓴다 —
+	 * 그 칸 안에서 값을 골라도 이 수는 바뀌지 않으므로, 누른 줄이 자리를 옮기지 않는다.
+	 */
+	base: Facets;
+	/** 값 · 폴더 · 연도 조건과 상관없이 센 수(글자 찾기 · 점검 · 묶음만 걸림) — 줄이 있고 없고를 정한다. 태그는 세지 않는다 */
+	uni: Facets;
+	/** 결과 노트들이 함께 가진 값(조건에 든 값은 뺌) — 축 순서(W · O · R · D)대로, 축 안에서는 많은 순 */
 	co: CoValue[];
 	/** 살펴본 노트 수 */
 	scanned: number;
@@ -546,19 +639,29 @@ function countDim(rec: NoteRecord, c: CompiledFilter, dim: Dim, facets: Facets):
 	}
 }
 
-export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 18): QueryResult {
-	const facets: Facets = {
+function newFacets(): Facets {
+	return {
 		axes: { W: new Map(), O: new Map(), R: new Map(), D: new Map() },
 		groups: new Map(),
 		tags: new Map(),
 		folders: new Map(),
 		years: new Map(),
 	};
+}
+
+const UNI_DIMS: Dim[] = ["W", "O", "R", "D", "folder", "year"];
+
+/** coLimit = 「함께 쓰인 값」을 축마다 몇 개까지 */
+export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 24): QueryResult {
+	const facets = newFacets();
+	const base = newFacets();
+	const uni = newFacets();
 	const coMaps: Record<AxisId, Map<string, number>> = { W: new Map(), O: new Map(), R: new Map(), D: new Map() };
 	const hits: NoteRecord[] = [];
 
 	for (const rec of records) {
 		if (!passesFixed(rec, c)) continue;
+		for (const dim of UNI_DIMS) countDim(rec, c, dim, uni);
 		let failed: Dim | null = null;
 		let fails = 0;
 		for (const dim of DIMS) {
@@ -569,25 +672,31 @@ export function runQuery(records: NoteRecord[], c: CompiledFilter, coLimit = 18)
 		}
 		if (fails === 0) {
 			hits.push(rec);
-			for (const dim of DIMS) countDim(rec, c, dim, facets);
+			for (const dim of DIMS) {
+				countDim(rec, c, dim, facets);
+				countDim(rec, c, dim, base);
+			}
 			for (const axis of AXES) for (const v of rec.values[axis]) bump(coMaps[axis], v);
-		} else if (fails === 1 && failed && dimMode(c, failed) === "any" && !excludedBy(rec, c, failed)) {
-			countDim(rec, c, failed, facets);
+		} else if (fails === 1 && failed && !excludedBy(rec, c, failed)) {
+			countDim(rec, c, failed, base);
+			if (dimMode(c, failed) === "any") countDim(rec, c, failed, facets);
 		}
 	}
 
 	const co: CoValue[] = [];
 	for (const axis of AXES) {
 		const inc = c.axes[axis];
+		const list: CoValue[] = [];
 		for (const [value, count] of coMaps[axis]) {
 			if (inc.union.has(value)) continue;
 			// 결과 전부가 가진 값은 좁히는 데 쓸모가 없다
 			if (count === hits.length && hits.length > 1) continue;
-			co.push({ axis, value, count });
+			list.push({ axis, value, count });
 		}
+		list.sort((a, b) => b.count - a.count || compareKo(a.value, b.value));
+		for (const x of list.slice(0, coLimit)) co.push(x);
 	}
-	co.sort((a, b) => b.count - a.count || AXES.indexOf(a.axis) - AXES.indexOf(b.axis) || compareKo(a.value, b.value));
-	return { hits, facets, co: co.slice(0, coLimit), scanned: records.length };
+	return { hits, facets, base, uni, co, scanned: records.length };
 }
 
 // ── 지도 · 교차표 ─────────────────────────────────────────

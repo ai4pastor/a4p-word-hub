@@ -12,8 +12,12 @@ import {
 	isEmptyFilter,
 	issuesOf,
 	normalizeFilter,
+	filterKey,
 	parseQuery,
+	pickExclude,
+	pickInclude,
 	runQuery,
+	tidyFilter,
 	sortHits,
 	toggleExclude,
 	toggleInclude,
@@ -351,5 +355,179 @@ describe("값 옆 숫자 = 누르면 나올 노트 수", () => {
 		expect(base.facets.axes.R.get(EMPTY)).toBe(2);
 		expect(cross.cells.get(crossKey("🏷️ 설교", EMPTY))).toBe(2);
 		expect(picked.map((h) => h.name).sort()).toEqual(["글자 단계", "단계 없음"]);
+	});
+});
+
+describe("World 고르기 — 대분류 ↔ 하위 값", () => {
+	const G200 = "📖 200 설교 & 사역";
+	const G100 = "📖 100 신학";
+
+	it("대분류를 고른 채 하위 값을 누르면 대분류는 풀리고 그 값만 남는다", () => {
+		const f = emptyFilter();
+		pickInclude(f, "W", G200, tax);
+		expect(f.axes.W.include).toEqual([G200]);
+		pickInclude(f, "W", W201, tax);
+		expect(f.axes.W.include).toEqual([W201]);
+		expect(runQuery(notes, compileFilter(f, tax)).hits).toHaveLength(3);
+	});
+
+	it("하위 값을 하나 더 누르면 함께 고르고(또는), 다시 누르면 그 값만 풀린다", () => {
+		const f = emptyFilter();
+		pickInclude(f, "W", W201, tax);
+		pickInclude(f, "W", W203, tax);
+		expect(f.axes.W.include).toEqual([W201, W203]);
+		pickInclude(f, "W", W201, tax);
+		expect(f.axes.W.include).toEqual([W203]);
+	});
+
+	it("대분류를 누르면 그 아래에서 고른 값은 풀리고(전체가 덮는다) 다른 영역의 값은 남는다", () => {
+		const f = emptyFilter();
+		pickInclude(f, "W", W201, tax);
+		pickInclude(f, "W", W203, tax);
+		pickInclude(f, "W", W101, tax);
+		pickInclude(f, "W", G200, tax);
+		expect(f.axes.W.include).toEqual([W101, G200]);
+		// 다시 누르면 대분류만 풀린다
+		pickInclude(f, "W", G200, tax);
+		expect(f.axes.W.include).toEqual([W101]);
+	});
+
+	it("다른 영역의 대분류는 건드리지 않는다", () => {
+		const f = emptyFilter();
+		pickInclude(f, "W", G100, tax);
+		pickInclude(f, "W", G200, tax);
+		pickInclude(f, "W", W201, tax);
+		expect(f.axes.W.include).toEqual([G100, W201]);
+	});
+
+	it("「전체에서 이것만 빼고」 — 대분류를 고른 채 하위 값을 빼고 볼 수 있다", () => {
+		const f = emptyFilter();
+		pickInclude(f, "W", G200, tax);
+		pickExclude(f, "W", W206, tax);
+		expect(f.axes.W).toMatchObject({ include: [G200], exclude: [W206] });
+		expect(runQuery(notes, compileFilter(f, tax)).hits).toHaveLength(4);
+	});
+
+	it("빼고 보던 대분류의 하위 값을 고르면 대분류의 「빼고」는 풀린다 · 대분류를 빼면 그 아래 조건은 풀린다", () => {
+		const f = emptyFilter();
+		pickExclude(f, "W", G200, tax);
+		pickInclude(f, "W", W201, tax);
+		expect(f.axes.W).toMatchObject({ include: [W201], exclude: [] });
+		pickInclude(f, "W", W101, tax);
+		pickExclude(f, "W", G200, tax);
+		expect(f.axes.W).toMatchObject({ include: [W101], exclude: [G200] });
+	});
+
+	it("다른 축 · 값 없음은 예전처럼 켜고 끄기만", () => {
+		const f = emptyFilter();
+		pickInclude(f, "D", "🔖십자가", tax);
+		pickInclude(f, "D", "🔖부활", tax);
+		pickInclude(f, "W", G200, tax);
+		pickInclude(f, "W", EMPTY, tax);
+		expect(f.axes.D.include).toEqual(["🔖십자가", "🔖부활"]);
+		expect(f.axes.W.include).toEqual([G200, EMPTY]);
+	});
+
+	it("다듬기 — 예전 판이 남긴 「대분류 + 하위 값」은 결과가 같은 쪽으로 줄인다", () => {
+		const any = emptyFilter();
+		any.axes.W.include = [G200, W201, W101];
+		const before = runQuery(notes, compileFilter(any, tax)).hits.length;
+		expect(tidyFilter(any, tax)).toBe(true);
+		expect(any.axes.W.include).toEqual([G200, W101]);
+		expect(runQuery(notes, compileFilter(any, tax)).hits.length).toBe(before);
+		expect(tidyFilter(any, tax)).toBe(false);
+
+		const all = emptyFilter();
+		all.axes.W.mode = "all";
+		all.axes.W.include = [G200, W201];
+		const n = runQuery(notes, compileFilter(all, tax)).hits.length;
+		expect(tidyFilter(all, tax)).toBe(true);
+		expect(all.axes.W.include).toEqual([W201]);
+		expect(runQuery(notes, compileFilter(all, tax)).hits.length).toBe(n);
+	});
+});
+
+describe("자리를 지키는 숫자 — base · uni", () => {
+	it("「모두」 축: 값을 골라도 base(줄 세우기)는 그대로, facets(누르면 나올 수)만 좁혀진다", () => {
+		const none = run(() => undefined);
+		const picked = run((f) => toggleInclude(f, "D", "🔖부활"));
+		for (const v of ["🔖십자가", "🔖부활", "🔖성육신"]) expect(picked.base.axes.D.get(v)).toBe(none.base.axes.D.get(v));
+		expect(picked.base.axes.D.get("🔖십자가")).toBe(5);
+		expect(picked.facets.axes.D.get("🔖십자가")).toBe(1);
+		expect(picked.facets.axes.D.get("🔖성육신")).toBeUndefined();
+	});
+
+	it("base는 다른 축의 조건은 따른다", () => {
+		const r = run((f) => {
+			toggleInclude(f, "W", W201);
+			toggleInclude(f, "D", "🔖부활");
+		});
+		expect(r.base.axes.D.get("🔖십자가")).toBe(2);
+		expect(r.base.axes.D.get("🔖부활")).toBe(2);
+	});
+
+	it("uni는 값 · 폴더 조건과 상관없이 센다 — 글자 찾기만 따른다", () => {
+		const r = run((f) => {
+			toggleInclude(f, "W", W101);
+			toggleInclude(f, "D", "🔖부활");
+			f.folders.push("100. 메모");
+		});
+		expect(r.hits).toHaveLength(0);
+		expect(r.uni.axes.W.get(W201)).toBe(3);
+		expect(r.uni.groups.get("📖 200 설교 & 사역")).toBe(6);
+		expect(r.uni.folders.get("300. 설교")).toBe(4);
+		expect(r.uni.axes.R.get(EMPTY)).toBe(2);
+		const t = run((f) => (f.text = "청"));
+		expect(t.uni.axes.W.get(W201)).toBe(3);
+		expect(t.uni.axes.W.get(W203)).toBeUndefined();
+	});
+
+	it("태그도 골라도 차례가 바뀌지 않게 base로 센다", () => {
+		const r = run((f) => f.tags.push("청소년부"));
+		expect(r.base.tags.get("청소년부")).toBe(2);
+		expect(r.base.tags.get("청소년부")).toBe(run(() => undefined).base.tags.get("청소년부"));
+	});
+});
+
+describe("함께 쓰인 값 — 축별로", () => {
+	it("W · O · R · D 차례로 모이고, 축 안에서는 많은 순", () => {
+		const r = run((f) => toggleInclude(f, "D", "🔖십자가"));
+		const order = r.co.map((c) => c.axis);
+		expect(order).toEqual(order.slice().sort((a, b) => "WORD".indexOf(a) - "WORD".indexOf(b)));
+		for (const axis of ["W", "O", "R", "D"] as const) {
+			const counts = r.co.filter((c) => c.axis === axis).map((c) => c.count);
+			expect(counts).toEqual(counts.slice().sort((a, b) => b - a));
+		}
+		expect(new Set(order).size).toBeGreaterThanOrEqual(3);
+	});
+
+	it("축마다 정한 개수까지만", () => {
+		const r = runQuery(notes, compileFilter(Object.assign(emptyFilter(), { text: "" }), tax), 1);
+		for (const axis of ["W", "O", "R", "D"] as const) expect(r.co.filter((c) => c.axis === axis).length).toBeLessThanOrEqual(1);
+	});
+});
+
+describe("조건 견주기", () => {
+	it("고른 순서가 달라도 같은 조합이면 같은 열쇠", () => {
+		const a = emptyFilter();
+		const b = emptyFilter();
+		a.axes.W.include = [W201, W203];
+		b.axes.W.include = [W203, W201];
+		a.tags = ["가", "나"];
+		b.tags = ["나", "가"];
+		expect(filterKey(a)).toBe(filterKey(b));
+		b.axes.W.mode = "all";
+		expect(filterKey(a)).not.toBe(filterKey(b));
+	});
+
+	it("값이 하나뿐인 축의 또는 / 모두는 같은 조합", () => {
+		const a = emptyFilter();
+		const b = emptyFilter();
+		a.axes.D.include = ["🔖십자가"];
+		b.axes.D.include = ["🔖십자가"];
+		b.axes.D.mode = "any";
+		expect(filterKey(a)).toBe(filterKey(b));
+		b.axes.D.exclude = ["🔖부활"];
+		expect(filterKey(a)).not.toBe(filterKey(b));
 	});
 });

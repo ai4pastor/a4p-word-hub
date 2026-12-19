@@ -99,8 +99,9 @@
 			const fs = (e) => parseFloat(getComputedStyle(e).fontSize);
 			check("지금 조건의 칩이 더 크다", fs(aChip) > fs(cChip) + 1 && aChip.getBoundingClientRect().height > cChip.getBoundingClientRect().height + 3, [fs(aChip), fs(cChip), Math.round(aChip.getBoundingClientRect().height), Math.round(cChip.getBoundingClientRect().height)]);
 			check("지금 조건 줄에는 바탕이 깔리고 아래에 선이 있다", getComputedStyle(active).backgroundColor !== getComputedStyle(co).backgroundColor && parseFloat(getComputedStyle(active).borderBottomWidth) > 0, [getComputedStyle(active).backgroundColor, getComputedStyle(co).backgroundColor, getComputedStyle(active).borderBottomWidth]);
-			const left = (e) => Math.round(e.querySelector(".a4p-hub-chips").getBoundingClientRect().left);
-			check("두 줄의 칩이 같은 자리에서 시작한다", left(active) === left(co), [left(active), left(co)]);
+			// 아래 줄은 축마다 한 줄 — 축 이름 칸이 위 줄의 칩과 같은 자리에서 시작한다
+			const left = (e, sel) => Math.round(e.querySelector(sel).getBoundingClientRect().left);
+			check("아래 줄의 축 이름이 위 줄의 칩과 같은 자리에서 시작한다", left(active, ".a4p-hub-chips") === left(co, ".a4p-hub-cogrid"), [left(active, ".a4p-hub-chips"), left(co, ".a4p-hub-cogrid")]);
 		}
 		await show((f) => (f.scope = null));
 		check("조건이 없으면 앞머리 없이 안내만", !modal.querySelector(".a4p-hub-active .a4p-hub-rowlabel") && !modal.querySelector(".a4p-hub-active").classList.contains("has-filter"));
