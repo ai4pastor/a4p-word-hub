@@ -95,7 +95,8 @@
 		await H.closeModals();
 
 		// ── 바꿀 값의 대상 고르기 — 가까운 값이 위에, 나머지는 대분류 그대로 ──
-		const w = records[0].values.W[0];
+		// 이름이 가까운 값이 있는 것으로 고른다(201 청소년부 설교 ↔ 202 어린이부 설교 · 203 대예배 설교)
+		const w = plugin.store.taxonomy.byValue.W.has("📩 201 청소년부 설교") ? "📩 201 청소년부 설교" : records[0].values.W[0];
 		plugin.actions.pickTarget("W", w, [records[0].path]);
 		const tp = await waitFor(() => document.querySelector(".prompt .suggestion-item") && document.querySelector(".prompt"), 3000);
 		if (check("「무엇으로 바꿀까요」 창이 뜬다", tp)) {

@@ -44,6 +44,7 @@ body {
 }
 
 .a4p-hub {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -362,6 +363,34 @@ body {
 
 .a4p-hub-fv.is-zero:hover {
 	opacity: 0.7;
+}
+
+/* 주제(D)도 대시보드의 소제목대로 묶어 보일 때 — 축 색만 다르다 */
+.a4p-hub-ax.is-D .a4p-hub-grp.is-open {
+	background: rgba(var(--hub-d), 0.06);
+	border-color: rgba(var(--hub-d), 0.24);
+}
+
+.a4p-hub-ax.is-D .a4p-hub-sub {
+	border-left-color: rgba(var(--hub-d), 0.45);
+}
+
+.a4p-hub-fv.is-group.is-rest .a4p-hub-fv-label {
+	color: var(--text-muted);
+	font-weight: var(--font-medium);
+}
+
+/* 주제 칸 맨 위의 「많이 쓰인 값」 지름길 — 묶음과 갈리게 아래에 가는 선 */
+.a4p-hub-topbox {
+	margin-bottom: 6px;
+	padding-bottom: 5px;
+	border-bottom: 1px dashed var(--background-modifier-border);
+}
+
+.a4p-hub-topbox .a4p-hub-fv {
+	padding-top: 2px;
+	padding-bottom: 2px;
+	font-size: var(--font-ui-small);
 }
 
 /* D에서 고른 값 바로 아래 — 함께 쓰인 값(이어서 좁히기) */
@@ -2826,4 +2855,208 @@ body.is-mobile .a4p-hub-row:hover .a4p-hub-rowdel {
 	color: var(--text-normal);
 	font-size: var(--font-ui-small);
 	font-weight: var(--font-medium);
+}
+
+/* ── 조건 뒤로 / 앞으로 ── */
+
+.a4p-hub button.a4p-hub-nav:disabled {
+	opacity: 0.3;
+	cursor: default;
+}
+
+/* ── 축 통째로 접기 — 축 이름 줄을 누른다 ── */
+
+.a4p-hub-ax-head {
+	cursor: pointer;
+	border-radius: var(--radius-s);
+}
+
+.a4p-hub-ax-head:hover {
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-ax-caret {
+	margin-left: -4px;
+	margin-right: -4px;
+	transform: rotate(90deg);
+}
+
+.a4p-hub-ax.is-folded .a4p-hub-ax-caret {
+	transform: none;
+}
+
+.a4p-hub-ax.is-folded {
+	margin-bottom: 4px;
+}
+
+.a4p-hub-ax.is-folded .a4p-hub-ax-head {
+	padding-bottom: 2px;
+}
+
+/* ── 칸 이름을 눌러 줄 세우기 ── */
+
+.a4p-hub-colhead .is-sortable {
+	cursor: pointer;
+}
+
+.a4p-hub-colhead .is-sortable:hover {
+	color: var(--text-normal);
+	text-decoration: underline;
+}
+
+.a4p-hub-colhead .is-sorted {
+	color: var(--text-normal);
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-colhead .is-sorted::after {
+	content: " ↓";
+	color: var(--text-accent);
+}
+
+.a4p-hub-colhead .is-sorted[data-dir="up"]::after {
+	content: " ↑";
+}
+
+/* ── 즐겨찾기 줄 끝의 「최근」 — 저절로 남는 조합. 별 단추보다 작고 흐리게 ── */
+
+.a4p-hub-fav-sep {
+	margin-left: 8px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-fav.is-recent {
+	padding-top: 1px;
+	padding-bottom: 1px;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-fav.is-recent .a4p-hub-fav-star {
+	color: var(--text-faint);
+}
+
+.a4p-hub-fav.is-recent:hover {
+	color: var(--text-normal);
+}
+
+.a4p-hub-fav.is-recent.is-on {
+	border-color: var(--text-muted);
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.a4p-hub-fav.is-recent.is-on .a4p-hub-fav-star .svg-icon {
+	fill: none;
+}
+
+/* ── 찾기 칸 아래의 값 추천 — 값 · 태그 이름의 일부만 쳐도 조건으로 건다 ── */
+
+.a4p-hub-sug {
+	position: absolute;
+	z-index: 30;
+	max-width: 640px;
+	padding: 4px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+}
+
+.a4p-hub-sug-head {
+	padding: 3px 8px 5px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-sug-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 4px 8px;
+	border-left: 3px solid transparent;
+	border-radius: var(--radius-s);
+	cursor: pointer;
+}
+
+.a4p-hub-sug-row.is-cursor {
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-sug-row.is-W { border-left-color: rgba(var(--hub-w), 0.7); }
+.a4p-hub-sug-row.is-O { border-left-color: rgba(var(--hub-o), 0.7); }
+.a4p-hub-sug-row.is-R { border-left-color: rgba(var(--hub-r), 0.7); }
+.a4p-hub-sug-row.is-D { border-left-color: rgba(var(--hub-d), 0.7); }
+.a4p-hub-sug-row.is-tag { border-left-color: var(--background-modifier-border); }
+
+.a4p-hub-sug-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-sug-kind {
+	flex-shrink: 0;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* ── 즐겨찾기 칩의 노트 수 · 끌어서 차례 바꾸기 ── */
+
+.a4p-hub-fav-n {
+	flex-shrink: 0;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.a4p-hub-fav.is-on .a4p-hub-fav-n {
+	color: var(--text-muted);
+}
+
+.a4p-hub-fav.is-drop {
+	border-color: var(--interactive-accent);
+	box-shadow: -3px 0 0 var(--interactive-accent);
+}
+
+/* ── 목록의 줄을 왼쪽 값으로 끌어다 놓기 ── */
+
+/* 끄는 동안 — 놓을 수 있는 값 줄만 또렷하게, 묶음 · 값 없음 · 목록 밖 값은 흐리게 */
+.a4p-hub.is-dragging-notes .a4p-hub-rail .a4p-hub-fv.is-group,
+.a4p-hub.is-dragging-notes .a4p-hub-rail .a4p-hub-fv.is-none,
+.a4p-hub.is-dragging-notes .a4p-hub-rail .a4p-hub-fv.is-unknown {
+	opacity: 0.4;
+}
+
+.a4p-hub.is-dragging-notes .a4p-hub-rail .a4p-hub-fv.is-zero {
+	opacity: 1;
+}
+
+.a4p-hub-fv.is-drop {
+	border-color: var(--interactive-accent);
+	border-style: solid;
+	background: hsla(var(--interactive-accent-hsl), 0.3);
+}
+
+.a4p-hub-dragghost {
+	position: fixed;
+	top: -100px;
+	left: -100px;
+	padding: 4px 12px;
+	border-radius: 999px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: var(--font-ui-small);
+}
+
+/* ── 제목 낱말 — 줄 제목의 찾는 낱말에 형광펜 ── */
+
+.a4p-hub-title mark.a4p-hub-hit {
+	padding: 0 1px;
+	border-radius: 2px;
+	background: rgba(var(--hub-y), 0.38);
+	color: inherit;
 }

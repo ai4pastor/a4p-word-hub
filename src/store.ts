@@ -1,5 +1,5 @@
 import { App, CachedMetadata, EventRef, Events, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
-import { parseDashboard } from "./dashboard";
+import { parseDashboard, applyCanonGroups } from "./dashboard";
 import { HubSettings } from "./settings-data";
 import { buildTaxonomy, emptyTaxonomy, PkmFile, totalEntries } from "./taxonomy";
 import { isUnder, nfc } from "./text";
@@ -191,6 +191,7 @@ export class HubStore extends Events {
 		const usage = this.index.usage();
 		const tax = buildTaxonomy(files, folder, { usage: (v) => dominantAxis(usage.get(v)) });
 		tax.canon = this.canon;
+		applyCanonGroups(tax);
 		return tax;
 	}
 
@@ -224,6 +225,7 @@ export class HubStore extends Events {
 		if (gen !== this.generation || this.state !== "ready") return;
 		this.canon = canon;
 		this.taxonomy.canon = canon;
+		applyCanonGroups(this.taxonomy);
 		this.emitSoon();
 	}
 

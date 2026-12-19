@@ -5,7 +5,8 @@ import { HubModal, OLD_HUB_VIEW } from "./hub-host";
 import { HubActions } from "./hub-actions";
 import type { HubHost, HubSession, HubUI } from "./hub-ui";
 import { ListPicker } from "./picker";
-import { cloneFilter, emptyFilter, FilterState, SCOPE_FILES_MAX } from "./query";
+import { pushRecent } from "./favorites";
+import { cloneFilter, emptyFilter, filterKey, FilterState, SCOPE_FILES_MAX } from "./query";
 import { isUnder, nfc } from "./text";
 import { AxisId } from "./types";
 import { HubSettingTab } from "./settings";
@@ -44,6 +45,7 @@ export default class WordHubPlugin extends Plugin {
 		this.session = {
 			filter: this.settings.lastFilter ? cloneFilter(this.settings.lastFilter) : emptyFilter(),
 			sort: this.settings.sort,
+			sortReverse: this.settings.ui.sortReverse,
 			openGroups: new Set(this.settings.ui.openGroups),
 			expanded: new Set(this.settings.ui.expanded),
 			healthOpen: this.settings.ui.healthOpen,
@@ -147,11 +149,34 @@ export default class WordHubPlugin extends Plugin {
 
 	/** 조건을 통째로 바꾸고 화면에 반영한다(즐겨찾기 · 「지금 노트에서」) */
 	applyFilter(filter: FilterState): void {
+		this.pushHistory(this.session.filter);
 		this.session.filter = filter;
 		this.session.view = "list";
 		this.session.last = null;
 		this.saveSessionSoon();
 		for (const ui of this.uis) ui.reload();
+	}
+
+	/** 조건을 바꾸기 전의 모습들 — 뒤로 / 앞으로. 창을 닫았다 열어도 이어지고, 옵시디언을 끄면 잊는다 */
+	history: { back: FilterState[]; fwd: FilterState[] } = { back: [], fwd: [] };
+
+	/** 조건을 바꾸기 직전에 부른다 — 그 모습을 「뒤로」에 쌓는다(앞으로 갈 곳은 비운다) */
+	pushHistory(prev: FilterState): void {
+		const h = this.history;
+		const key = filterKey(prev);
+		if (h.back.length > 0 && filterKey(h.back[h.back.length - 1]) === key) return;
+		h.back.push(cloneFilter(prev));
+		if (h.back.length > 60) h.back.shift();
+		h.fwd = [];
+	}
+
+	/** 지금 조합으로 노트를 들여다봤다 — 「최근」에 남긴다. 바뀌었으면 true */
+	noteRecent(): boolean {
+		const next = pushRecent(this.settings.recentFilters, this.settings.savedViews, this.session.filter);
+		if (next === this.settings.recentFilters) return false;
+		this.settings.recentFilters = next;
+		this.saveSessionSoon();
+		return true;
 	}
 
 	/** 값 이름이 바뀌었을 때 — 지금 조건 · 마지막 조건 · 즐겨찾기에 든 옛 이름을 새 이름으로 */
@@ -168,6 +193,7 @@ export default class WordHubPlugin extends Plugin {
 		let changed = fix(this.session.filter);
 		if (fix(this.settings.lastFilter)) changed = true;
 		for (const view of this.settings.savedViews) if (fix(view.filter)) changed = true;
+		for (const f of [...this.settings.recentFilters, ...this.history.back, ...this.history.fwd]) if (fix(f)) changed = true;
 		if (!changed) return;
 		this.saveSessionSoon();
 		this.refreshViews();
@@ -328,6 +354,7 @@ export default class WordHubPlugin extends Plugin {
 			cross: { ...this.session.cross },
 			openGroups: Array.from(this.session.openGroups),
 			expanded: Array.from(this.session.expanded),
+			sortReverse: this.session.sortReverse,
 		};
 		await this.saveData(this.settings);
 	}

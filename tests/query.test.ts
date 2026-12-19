@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	addTitles,
 	compileFilter,
 	crossKey,
 	crossTab,
@@ -17,6 +18,7 @@ import {
 	pickExclude,
 	pickInclude,
 	runQuery,
+	searchesTitle,
 	tidyFilter,
 	sortHits,
 	toggleExclude,
@@ -529,5 +531,82 @@ describe("조건 견주기", () => {
 		expect(filterKey(a)).toBe(filterKey(b));
 		b.axes.D.exclude = ["🔖부활"];
 		expect(filterKey(a)).not.toBe(filterKey(b));
+	});
+});
+
+describe("칸으로 줄 세우기", () => {
+	const hits = notes.slice();
+	const names = (list: typeof notes) => list.map((n) => n.name);
+
+	it("폴더 — 같은 폴더끼리 모이고 그 안에서는 새것부터", () => {
+		const out = sortHits(hits, "folder");
+		const folders = out.map((n) => n.path.slice(0, n.path.lastIndexOf("/")));
+		expect(folders).toEqual(folders.slice().sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
+		const sermons = out.filter((n) => n.path.startsWith("300. 설교/"));
+		expect(sermons[0].name).toBe("261129_청_거울");
+	});
+
+	it("영역 — 번호순, World 값이 없는 노트는 맨 뒤", () => {
+		const out = sortHits(hits, "world");
+		expect(out[0].name).toBe("속죄론 정리");
+		expect(out[out.length - 1].name).toBe("그냥 메모");
+		expect(names(out).indexOf("261101_대_은혜")).toBeGreaterThan(names(out).indexOf("260920_청_완전"));
+	});
+
+	it("단계 — 일의 차례(입력 → 작업 → 완료), 단계가 없는 노트는 맨 뒤", () => {
+		const order = tax.entries.R.map((e) => e.value);
+		const out = sortHits(hits, "route", { routeOrder: order });
+		const routes = out.map((n) => n.values.R[0] ?? "");
+		expect(routes[0]).toBe("📝입력");
+		expect(routes.filter(Boolean)).toEqual(routes.filter(Boolean).slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+		expect(routes.slice(-2)).toEqual(["", ""]);
+	});
+
+	it("거꾸로 — 같은 칸을 한 번 더 누르면", () => {
+		expect(names(sortHits(hits, "name", { reverse: true }))).toEqual(names(sortHits(hits, "name")).reverse());
+		expect(names(sortHits(hits, "date", { reverse: true }))).toEqual(names(sortHits(hits, "date")).reverse());
+	});
+});
+
+describe("제목 낱말(Tab으로 거는 낱말)", () => {
+	it("건 낱말이 모두 제목에 든 노트만 — 낱말을 더할수록 좁혀진다", () => {
+		expect(run((f) => addTitles(f, ["청"])).hits.map((h) => h.name).sort()).toEqual(["260920_청_완전", "261122_청_성경", "261129_청_거울"]);
+		expect(run((f) => addTitles(f, ["청", "거울"])).hits.map((h) => h.name)).toEqual(["261129_청_거울"]);
+		expect(run((f) => addTitles(f, ["청", "없는낱말"])).hits).toHaveLength(0);
+	});
+
+	it("낱말의 차례 · 대소문자는 따지지 않는다 · 치고 있는 글자와도 함께 걸린다", () => {
+		expect(run((f) => addTitles(f, ["거울", "청"])).hits.map((h) => h.name)).toEqual(["261129_청_거울"]);
+		const r = run((f) => {
+			addTitles(f, ["청"]);
+			f.text = "성경";
+		});
+		expect(r.hits.map((h) => h.name)).toEqual(["261122_청_성경"]);
+	});
+
+	it("띄어 쓴 것은 낱말마다 하나씩 · 같은 낱말은 한 번만", () => {
+		const f = emptyFilter();
+		expect(addTitles(f, ["강의안 5기", "강의안"])).toBe(true);
+		expect(f.titles).toEqual(["강의안", "5기"]);
+		expect(addTitles(f, ["  ", "5기"])).toBe(false);
+	});
+
+	it("조건으로 센다 — 비어 있지 않음 · 열쇠 · 풀어 쓴 이름 · 저장 뒤 되읽기", () => {
+		const f = emptyFilter();
+		expect(searchesTitle(f)).toBe(false);
+		addTitles(f, ["강의안", "5기"]);
+		expect(isEmptyFilter(f)).toBe(false);
+		expect(searchesTitle(f)).toBe(true);
+		expect(describeFilter(f, tax)).toBe("「강의안」 · 「5기」");
+		const g = emptyFilter();
+		addTitles(g, ["5기", "강의안"]);
+		expect(filterKey(f)).toBe(filterKey(g));
+		expect(filterKey(f)).not.toBe(filterKey(emptyFilter()));
+		expect(normalizeFilter(JSON.parse(JSON.stringify(f))).titles).toEqual(["강의안", "5기"]);
+		expect(normalizeFilter({ axes: {} }).titles).toEqual([]);
+	});
+
+	it("값이 없는 노트도 제목으로 찾힌다(찾을 노트 목록에 들어 있으면)", () => {
+		expect(run((f) => addTitles(f, ["메모"])).hits.map((h) => h.name)).toEqual(["그냥 메모"]);
 	});
 });

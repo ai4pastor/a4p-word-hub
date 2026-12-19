@@ -1,5 +1,5 @@
 import { AxisId, AxisRule, AXES, DEFAULT_PROPS, DEFAULT_RULES, PropertyNames } from "./types";
-import { FilterState, normalizeFilter, SortKey } from "./query";
+import { FilterState, isEmptyFilter, normalizeFilter, SORT_KEYS, SortKey } from "./query";
 import { isUnder, nfc, normalizeFolder } from "./text";
 
 /** 설정 값 — 옵시디언에 기대지 않는다(노드에서 시험). */
@@ -33,8 +33,10 @@ export interface HubSettings {
 	sort: SortKey;
 	/** 마지막에 보던 조건 — 다시 열면 그대로 */
 	lastFilter: FilterState | null;
-	/** 이름 붙여 저장한 조건 */
+	/** 이름 붙여 저장한 조건(즐겨찾기) */
 	savedViews: SavedView[];
+	/** 방금 쓴 조합(새것부터, 다섯 개까지) — 즐겨찾기 줄 끝의 「최근」 */
+	recentFilters: FilterState[];
 	/** 보던 화면 모양 — 옵시디언을 다시 켜도 그대로 */
 	ui: UiState;
 }
@@ -49,11 +51,17 @@ export interface UiState {
 	cross: { row: AxisId; col: AxisId };
 	openGroups: string[];
 	expanded: string[];
+	/** 목록을 거꾸로 줄 세웠는가(칸 이름을 한 번 더 눌렀을 때) */
+	sortReverse: boolean;
 }
 
 export interface SavedView {
 	name: string;
 	filter: FilterState;
+	/** 담을 때의 보기 · 정렬 — 부르면 함께 돌아온다(예전 판에서 담은 것에는 없다) */
+	view?: UiState["view"];
+	sort?: SortKey;
+	sortReverse?: boolean;
 }
 
 export const DEFAULT_SETTINGS: HubSettings = {
@@ -70,7 +78,8 @@ export const DEFAULT_SETTINGS: HubSettings = {
 	sort: "date",
 	lastFilter: null,
 	savedViews: [],
-	ui: { view: "list", healthOpen: false, detail: true, previewZoom: 1, cross: { row: "O", col: "R" }, openGroups: [], expanded: [] },
+	recentFilters: [],
+	ui: { view: "list", healthOpen: false, detail: true, previewZoom: 1, cross: { row: "O", col: "R" }, openGroups: [], expanded: [], sortReverse: false },
 };
 
 function cloneRules(r: Record<AxisId, AxisRule>): Record<AxisId, AxisRule> {
@@ -119,6 +128,7 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		cross: crossRow === crossCol ? { row: "O", col: "R" } : { row: crossRow, col: crossCol },
 		openGroups: strList(u.openGroups),
 		expanded: strList(u.expanded),
+		sortReverse: u.sortReverse === true,
 	};
 
 	const exclude = Array.isArray(o.excludeFolders)
@@ -142,14 +152,26 @@ export function normalizeSettings(raw: unknown): HubSettings {
 		quickTrash: o.quickTrash !== false,
 		dashboardNote: str(o.dashboardNote, d.dashboardNote).trim().normalize("NFC"),
 		classifyTemplate: str(o.classifyTemplate, d.classifyTemplate).trim().normalize("NFC"),
-		sort: o.sort === "name" || o.sort === "mtime" ? o.sort : "date",
+		sort: SORT_KEYS.includes(o.sort as SortKey) ? (o.sort as SortKey) : "date",
 		lastFilter: o.lastFilter ? normalizeFilter(o.lastFilter) : null,
 		savedViews: Array.isArray(o.savedViews)
 			? o.savedViews
-					.filter((v): v is { name: string; filter: unknown } => !!v && typeof v === "object" && typeof (v as { name?: unknown }).name === "string")
-					.map((v) => ({ name: v.name.trim(), filter: normalizeFilter(v.filter) }))
+					.filter((v): v is { name: string; filter: unknown; view?: unknown; sort?: unknown; sortReverse?: unknown } => !!v && typeof v === "object" && typeof (v as { name?: unknown }).name === "string")
+					.map((v) => {
+						const out: SavedView = { name: v.name.trim(), filter: normalizeFilter(v.filter) };
+						if (v.view === "list" || v.view === "map" || v.view === "cross" || v.view === "board") out.view = v.view;
+						if (SORT_KEYS.includes(v.sort as SortKey)) out.sort = v.sort as SortKey;
+						if (v.sortReverse === true) out.sortReverse = true;
+						return out;
+					})
 					.filter((v) => v.name)
 					.slice(0, 50)
+			: [],
+		recentFilters: Array.isArray(o.recentFilters)
+			? o.recentFilters
+					.map((f) => normalizeFilter(f))
+					.filter((f) => !isEmptyFilter(f))
+					.slice(0, 5)
 			: [],
 		ui,
 	};

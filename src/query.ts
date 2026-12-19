@@ -1,7 +1,7 @@
 import { AXES, AxisId, AxisRule, DEFAULT_RULES, Taxonomy } from "./types";
 import { NoteRecord } from "./word-index";
 import { resolveValue } from "./taxonomy";
-import { compareKo, isUnder, nfc } from "./text";
+import { compareKo, isUnder, nfc, parentOf } from "./text";
 import { canonCovers, canonDrift, offCanon, offCanonPlain } from "./dashboard";
 
 /**
@@ -39,8 +39,10 @@ export interface FilterState {
 	folders: string[];
 	/** 연도 — 또는 */
 	years: number[];
-	/** 이름에 든 글자(띄어 쓴 낱말 모두) */
+	/** 이름에 든 글자(띄어 쓴 낱말 모두) — 찾기 칸에 치고 있는 글자 */
 	text: string;
+	/** 제목 낱말 — 찾기 칸에서 Tab으로 건 낱말들. 모두 제목에 들어 있는 노트만(값이 없는 일반 노트도 찾는다) */
+	titles: string[];
 	issue: IssueKind | null;
 	/** 탐색기에서 고른 묶음 — 이 폴더들 아래이거나 이 노트들인 것만. 값 없는 노트도 함께 본다 */
 	scope: FilterScope | null;
@@ -65,7 +67,7 @@ export const DEFAULT_MODE: Record<AxisId, MatchMode> = { W: "any", O: "any", R: 
 
 export function emptyFilter(): FilterState {
 	const ax = (axis: AxisId): AxisFilter => ({ include: [], exclude: [], mode: DEFAULT_MODE[axis] });
-	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", issue: null, scope: null };
+	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", titles: [], issue: null, scope: null };
 }
 
 export function cloneFilter(f: FilterState): FilterState {
@@ -76,6 +78,7 @@ export function cloneFilter(f: FilterState): FilterState {
 		folders: f.folders.slice(),
 		years: f.years.slice(),
 		text: f.text,
+		titles: f.titles.slice(),
 		issue: f.issue,
 		scope: cloneScope(f.scope),
 	};
@@ -98,6 +101,7 @@ export function normalizeFilter(raw: unknown): FilterState {
 	f.folders = strs(o.folders);
 	f.years = Array.isArray(o.years) ? o.years.filter((x): x is number => typeof x === "number" && isFinite(x)) : [];
 	f.text = typeof o.text === "string" ? o.text : "";
+	addTitles(f, strs(o.titles));
 	f.issue = ISSUE_KINDS.includes(o.issue as IssueKind) ? (o.issue as IssueKind) : null;
 	if (o.scope && typeof o.scope === "object") {
 		const s = o.scope as Record<string, unknown>;
@@ -115,13 +119,14 @@ export function isEmptyFilter(f: FilterState): boolean {
 		f.folders.length === 0 &&
 		f.years.length === 0 &&
 		!f.text.trim() &&
+		f.titles.length === 0 &&
 		!f.issue &&
 		!f.scope
 	);
 }
 
 export function activeCount(f: FilterState): number {
-	let n = f.tags.length + f.folders.length + f.years.length + (f.issue ? 1 : 0) + (f.scope ? 1 : 0);
+	let n = f.tags.length + f.folders.length + f.years.length + f.titles.length + (f.issue ? 1 : 0) + (f.scope ? 1 : 0);
 	for (const a of AXES) n += f.axes[a].include.length + f.axes[a].exclude.length;
 	return n;
 }
@@ -147,16 +152,16 @@ export function toggleExclude(f: FilterState, axis: AxisId, value: string): void
 
 // ── 묶음(World 대분류 ↔ 하위 값)을 아는 고르기 ────────────
 
-function membersOf(tax: Taxonomy, group: string): string[] {
-	return tax.entries.W.filter((e) => e.group === group).map((e) => e.value);
+function membersOf(tax: Taxonomy, axis: AxisId, group: string): string[] {
+	return tax.entries[axis].filter((e) => e.group === group).map((e) => e.value);
 }
 
-function isGroupName(tax: Taxonomy, value: string): boolean {
-	return tax.groups.W.includes(value);
+function isGroupName(tax: Taxonomy, axis: AxisId, value: string): boolean {
+	return tax.groups[axis].includes(value);
 }
 
 /**
- * 값을 눌러 고른다 — World는 대분류와 하위 값의 관계를 따른다.
+ * 값을 눌러 고른다 — 묶음이 있는 축(World의 대분류 · 대시보드 소제목으로 묶인 D)은 묶음과 하위 값의 관계를 따른다.
  * - 하위 값을 고르면 그 대분류는 풀린다(「그 영역 전체」 → 「그 값만」). 대분류가 켜진 채면 「또는」이라 전체가 그대로 나온다.
  * - 대분류를 고르면 그 아래에서 따로 골라 둔 값은 풀린다(전체가 덮는다). 「빼고 보기」로 둔 하위 값은 남는다(전체에서 그것만 빼고).
  * - 이미 고른 값을 다시 누르면 그 값만 풀린다.
@@ -165,13 +170,13 @@ export function pickInclude(f: FilterState, axis: AxisId, value: string, tax: Ta
 	const a = f.axes[axis];
 	const wasOn = a.include.includes(value);
 	toggleInclude(f, axis, value);
-	if (wasOn || axis !== "W" || value === EMPTY) return;
-	const parent = tax.byValue.W.get(value)?.group ?? "";
+	if (wasOn || value === EMPTY || tax.groups[axis].length === 0) return;
+	const parent = tax.byValue[axis].get(value)?.group ?? "";
 	if (parent) {
 		a.include = a.include.filter((v) => v !== parent);
 		a.exclude = a.exclude.filter((v) => v !== parent);
-	} else if (isGroupName(tax, value)) {
-		const kids = new Set(membersOf(tax, value));
+	} else if (isGroupName(tax, axis, value)) {
+		const kids = new Set(membersOf(tax, axis, value));
 		a.include = a.include.filter((v) => !kids.has(v));
 	}
 }
@@ -181,9 +186,9 @@ export function pickExclude(f: FilterState, axis: AxisId, value: string, tax: Ta
 	const a = f.axes[axis];
 	const wasOff = a.exclude.includes(value);
 	toggleExclude(f, axis, value);
-	if (wasOff || axis !== "W" || value === EMPTY) return;
-	if (isGroupName(tax, value)) {
-		const kids = new Set(membersOf(tax, value));
+	if (wasOff || value === EMPTY) return;
+	if (isGroupName(tax, axis, value)) {
+		const kids = new Set(membersOf(tax, axis, value));
 		a.include = a.include.filter((v) => !kids.has(v));
 		a.exclude = a.exclude.filter((v) => !kids.has(v));
 	}
@@ -194,20 +199,25 @@ export function pickExclude(f: FilterState, axis: AxisId, value: string, tax: Ta
  * 「또는」이면 대분류가 하위 값을 덮으니 하위 값을, 「모두」면 하위 값이 더 좁으니 대분류를 뺀다. 바꾼 것이 있으면 true.
  */
 export function tidyFilter(f: FilterState, tax: Taxonomy): boolean {
-	const a = f.axes.W;
-	const before = a.include.length + a.exclude.length;
-	for (const g of a.exclude.filter((v) => isGroupName(tax, v))) {
-		const kids = new Set(membersOf(tax, g));
-		a.include = a.include.filter((v) => !kids.has(v));
-		a.exclude = a.exclude.filter((v) => !kids.has(v));
+	let changed = false;
+	for (const axis of AXES) {
+		if (tax.groups[axis].length === 0) continue;
+		const a = f.axes[axis];
+		const before = a.include.length + a.exclude.length;
+		for (const g of a.exclude.filter((v) => isGroupName(tax, axis, v))) {
+			const kids = new Set(membersOf(tax, axis, g));
+			a.include = a.include.filter((v) => !kids.has(v));
+			a.exclude = a.exclude.filter((v) => !kids.has(v));
+		}
+		for (const g of a.include.filter((v) => isGroupName(tax, axis, v))) {
+			const kids = new Set(membersOf(tax, axis, g));
+			if (!a.include.some((v) => kids.has(v))) continue;
+			if (a.mode === "all") a.include = a.include.filter((v) => v !== g);
+			else a.include = a.include.filter((v) => !kids.has(v));
+		}
+		if (a.include.length + a.exclude.length !== before) changed = true;
 	}
-	for (const g of a.include.filter((v) => isGroupName(tax, v))) {
-		const kids = new Set(membersOf(tax, g));
-		if (!a.include.some((v) => kids.has(v))) continue;
-		if (a.mode === "all") a.include = a.include.filter((v) => v !== g);
-		else a.include = a.include.filter((v) => !kids.has(v));
-	}
-	return a.include.length + a.exclude.length !== before;
+	return changed;
 }
 
 /**
@@ -225,9 +235,30 @@ export function filterKey(f: FilterState): string {
 		sorted(f.folders),
 		f.years.slice().sort((p, q) => p - q),
 		f.text.trim(),
+		sorted(f.titles.map((w) => w.toLowerCase())),
 		f.issue ?? "",
 		f.scope ? [f.scope.label, sorted(f.scope.folders), sorted(f.scope.files)] : null,
 	]);
+}
+
+/**
+ * 제목 낱말을 건다 — 띄어 쓴 낱말마다 하나씩. 이미 건 낱말(대소문자 무시)은 다시 넣지 않는다. 넣은 것이 있으면 true.
+ */
+export function addTitles(f: FilterState, words: string[]): boolean {
+	let added = false;
+	for (const raw of words) {
+		for (const w of nfc(raw).split(/\s+/)) {
+			if (!w || f.titles.some((t) => t.toLowerCase() === w.toLowerCase())) continue;
+			f.titles.push(w);
+			added = true;
+		}
+	}
+	return added;
+}
+
+/** 조건이 제목으로 찾는 중인가 — 그때는 WORD 값이 없는 노트도 함께 본다 */
+export function searchesTitle(f: FilterState): boolean {
+	return f.titles.length > 0 || f.text.trim().length > 0;
 }
 
 export function toggleTag(f: FilterState, tag: string): void {
@@ -445,21 +476,26 @@ export interface CompiledFilter {
 	rules: Record<AxisId, AxisRule>;
 	/** World 값 → 묶음 이름 */
 	groupOf: Map<string, string>;
+	/** 축별 값 → 묶음 이름(묶음이 없는 축은 빈 지도). `groupOfBy.W`가 `groupOf`다 */
+	groupOfBy: Record<AxisId, Map<string, string>>;
 }
 
 export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): CompiledFilter {
-	const groupOf = new Map<string, string>();
-	const members = new Map<string, string[]>();
-	for (const e of tax.entries.W) {
-		if (!e.group) continue;
-		groupOf.set(e.value, e.group);
-		const list = members.get(e.group);
-		if (list) list.push(e.value);
-		else members.set(e.group, [e.value]);
+	const groupOfBy = { W: new Map(), O: new Map(), R: new Map(), D: new Map() } as Record<AxisId, Map<string, string>>;
+	const membersBy = { W: new Map(), O: new Map(), R: new Map(), D: new Map() } as Record<AxisId, Map<string, string[]>>;
+	for (const axis of AXES) {
+		for (const e of tax.entries[axis]) {
+			if (!e.group) continue;
+			groupOfBy[axis].set(e.value, e.group);
+			const list = membersBy[axis].get(e.group);
+			if (list) list.push(e.value);
+			else membersBy[axis].set(e.group, [e.value]);
+		}
 	}
+	const groupOf = groupOfBy.W;
 	const expand = (axis: AxisId, value: string): Set<string> => {
 		const set = new Set<string>([value]);
-		if (axis === "W") for (const m of members.get(value) ?? []) set.add(m);
+		for (const m of membersBy[axis].get(value) ?? []) set.add(m);
 		return set;
 	};
 
@@ -486,12 +522,13 @@ export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisI
 		tags: f.tags.slice(),
 		folders: new Set(f.folders),
 		years: new Set(f.years),
-		words: f.text.toLowerCase().split(/\s+/).filter(Boolean).map(nfc),
+		words: [...f.titles, ...f.text.split(/\s+/)].map((w) => nfc(w).toLowerCase()).filter(Boolean),
 		issue: f.issue,
 		scope: f.scope ? { folders: f.scope.folders.filter(Boolean), files: new Set(f.scope.files), all: f.scope.folders.includes("") } : null,
 		tax,
 		rules,
 		groupOf,
+		groupOfBy,
 	};
 }
 
@@ -574,6 +611,8 @@ export interface Facets {
 	axes: Record<AxisId, Map<string, number>>;
 	/** World 묶음 이름 → 노트 수 */
 	groups: Map<string, number>;
+	/** 축별 묶음 이름 → 노트 수. `groupsBy.W`가 `groups`다 */
+	groupsBy: Record<AxisId, Map<string, number>>;
 	tags: Map<string, number>;
 	folders: Map<string, number>;
 	years: Map<number, number>;
@@ -623,16 +662,18 @@ function countDim(rec: NoteRecord, c: CompiledFilter, dim: Dim, facets: Facets):
 				bump(facets.axes[dim], EMPTY);
 				return;
 			}
-			for (const v of vals) bump(facets.axes[dim], v);
-			if (dim === "W") {
+				for (const v of vals) bump(facets.axes[dim], v);
+			const gof = c.groupOfBy[dim];
+			if (dim === "W" || gof.size > 0) {
+				// 한 노트가 같은 묶음의 값을 여럿 가져도 그 묶음에는 한 번만 센다
 				let seen: string | null = null;
 				let more: Set<string> | null = null;
 				for (const v of vals) {
-					const g = c.groupOf.get(v) ?? (c.tax.groupEntries.has(v) ? v : "");
+					const g = gof.get(v) ?? (dim === "W" && c.tax.groupEntries.has(v) ? v : "");
 					if (!g || g === seen || more?.has(g)) continue;
 					if (seen === null) seen = g;
 					else (more ??= new Set()).add(g);
-					bump(facets.groups, g);
+					bump(facets.groupsBy[dim], g);
 				}
 			}
 		}
@@ -640,9 +681,11 @@ function countDim(rec: NoteRecord, c: CompiledFilter, dim: Dim, facets: Facets):
 }
 
 function newFacets(): Facets {
+	const groups = new Map<string, number>();
 	return {
 		axes: { W: new Map(), O: new Map(), R: new Map(), D: new Map() },
-		groups: new Map(),
+		groups,
+		groupsBy: { W: groups, O: new Map(), R: new Map(), D: new Map() },
 		tags: new Map(),
 		folders: new Map(),
 		years: new Map(),
@@ -759,20 +802,39 @@ export function crossTab(hits: NoteRecord[], rowAxis: AxisId, colAxis: AxisId, t
 
 // ── 정렬 ─────────────────────────────────────────────────
 
-export type SortKey = "date" | "name" | "mtime";
+export type SortKey = "date" | "name" | "mtime" | "folder" | "world" | "route";
+export const SORT_KEYS: SortKey[] = ["date", "name", "mtime", "folder", "world", "route"];
 
-export function sortHits(hits: NoteRecord[], key: SortKey): NoteRecord[] {
+export interface SortOptions {
+	/** 거꾸로 — 목록의 칸 이름을 한 번 더 누르면 */
+	reverse?: boolean;
+	/** 단계 값의 차례(분류 체계의 Route 순서) — 「단계」로 줄 세울 때 */
+	routeOrder?: string[];
+}
+
+/**
+ * 목록 줄 세우기. 날짜 · 고친 순은 새것부터, 이름 · 폴더 · 영역은 가나다 · 번호순, 단계는 일의 차례(입력 → …).
+ * 폴더 · 영역 · 단계는 같은 것끼리 모은 뒤 그 안에서 새것부터. 값이 없는 노트는 맨 뒤.
+ */
+export function sortHits(hits: NoteRecord[], key: SortKey, opts: SortOptions = {}): NoteRecord[] {
 	const out = hits.slice();
+	const byDate = (a: NoteRecord, b: NoteRecord): number =>
+		Number(a.dateGuessed) - Number(b.dateGuessed) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) || b.mtime - a.mtime || compareKo(a.path, b.path);
+	const last = "\uffff";
 	if (key === "name") out.sort((a, b) => compareKo(a.title, b.title) || compareKo(a.path, b.path));
 	else if (key === "mtime") out.sort((a, b) => b.mtime - a.mtime || compareKo(a.path, b.path));
-	else
-		out.sort(
-			(a, b) =>
-				Number(a.dateGuessed) - Number(b.dateGuessed) ||
-				(a.date < b.date ? 1 : a.date > b.date ? -1 : 0) ||
-				b.mtime - a.mtime ||
-				compareKo(a.path, b.path),
-		);
+	else if (key === "folder") out.sort((a, b) => compareKo(parentOf(a.path), parentOf(b.path)) || byDate(a, b));
+	else if (key === "world") out.sort((a, b) => compareKo(a.values.W[0] ?? last, b.values.W[0] ?? last) || byDate(a, b));
+	else if (key === "route") {
+		const order = opts.routeOrder ?? [];
+		const rank = (r: NoteRecord): number => {
+			if (r.values.R.length === 0) return Number.MAX_SAFE_INTEGER;
+			const i = order.indexOf(r.values.R[0]);
+			return i >= 0 ? i : order.length;
+		};
+		out.sort((a, b) => rank(a) - rank(b) || byDate(a, b));
+	} else out.sort(byDate);
+	if (opts.reverse) out.reverse();
 	return out;
 }
 
@@ -848,6 +910,7 @@ export function describeFilter(f: FilterState, tax: Taxonomy): string {
 	for (const t of f.tags) parts.push(`#${t}`);
 	for (const d of f.folders) parts.push(d || "볼트 맨 위");
 	for (const y of f.years) parts.push(String(y));
+	for (const w of f.titles) parts.push(`「${w}」`);
 	if (f.text.trim()) parts.push(`「${f.text.trim()}」`);
 	return parts.join(" · ");
 }

@@ -39,6 +39,10 @@
 	};
 	const ready = () => waitFor(() => plugin.store.state === "ready", 15000);
 	try {
+		// 허브에 걸려 있던 조건(찾는 글자 · 값)을 비우고 시작한다 — 남은 조건 위에서 세면 카드의 수와 어긋난다. 끝나면 되돌린다
+		const f0 = plugin.session.filter;
+		for (const a of ["W", "O", "R", "D"]) Object.assign(f0.axes[a], { include: [], exclude: [] });
+		Object.assign(f0, { tags: [], folders: [], years: [], text: "", titles: [], issue: null, scope: null });
 		await trashIfAny(dash);
 		await trashIfAny(dashMoved);
 		await app.vault.create(dash, text);

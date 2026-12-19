@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canonDrift, canonKey, describeCanon, offCanon, offCanonPlain, parseDashboard } from "../src/dashboard";
-import { compileFilter, emptyFilter, healthSummary, issueDetail, issuesOf, runQuery } from "../src/query";
+import { applyCanonGroups, canonDrift, canonKey, describeCanon, offCanon, offCanonPlain, parseDashboard } from "../src/dashboard";
+import { compileFilter, emptyFilter, healthSummary, issueDetail, issuesOf, pickInclude, runQuery } from "../src/query";
 import { DEFAULT_SETTINGS, renameInSettings } from "../src/settings-data";
 import { AXIS_WORD } from "../src/types";
 import { L, note, sampleTaxonomy } from "./helpers";
@@ -185,5 +185,81 @@ describe("대시보드 노트 경로", () => {
 		expect(s.dashboardNote).toBe("안내/속성값 대시보드.md");
 		expect(renameInSettings(s, "안내", "900. 설정/안내", true)).toBe(true);
 		expect(s.dashboardNote).toBe("900. 설정/안내/속성값 대시보드.md");
+	});
+});
+
+describe("대시보드의 소제목으로 주제(D) 묶기", () => {
+	const text = [
+		"## 📖 W — World",
+		"### [[📖 100 신학]]",
+		"[[📩 101 조직신학]]",
+		"## ✝️ D — Doctrine (신학 분류)",
+		"안내 글 아래에 값이 없다.",
+		"### 구원",
+		"[[🔖십자가]] · [[🔖부활]]",
+		"### 하나님",
+		"[[🔖성령님]] · [[🔖성육신]]",
+		"## 그 밖의 안내",
+		"[[🔖없는값]]",
+	].join("\n");
+
+	it("축 머리글 아래의 글자뿐인 소제목이 묶음이 된다 — 적힌 순서대로", () => {
+		const canon = parseDashboard(text);
+		expect(canon.subs.D.map((s) => s.name)).toEqual(["구원", "하나님"]);
+		expect(canon.subs.D[0].values).toEqual(["🔖십자가", "🔖부활"]);
+		// 링크뿐인 머리글(World 대분류)은 소제목이 아니다 · 같은 깊이의 다른 머리글이 오면 묶음이 끝난다
+		expect(canon.subs.W).toEqual([]);
+		expect(canon.values.D.has("🔖없는값")).toBe(true);
+		expect(canon.subs.D.flatMap((s) => s.values)).not.toContain("🔖없는값");
+	});
+
+	it("값에 묶음을 붙이고 차례를 대시보드 순서로 — 대시보드에 없는 값은 묶음 없이 맨 뒤", () => {
+		const tax = sampleTaxonomy();
+		tax.canon = parseDashboard(text);
+		applyCanonGroups(tax);
+		expect(tax.groups.D).toEqual(["구원", "하나님"]);
+		expect(tax.entries.D.map((e) => `${e.group}:${e.value}`)).toEqual(["구원:🔖십자가", "구원:🔖부활", "하나님:🔖성령님", "하나님:🔖성육신"]);
+		expect(tax.groups.W).toEqual(sampleTaxonomy().groups.W);
+	});
+
+	it("소제목이 하나뿐이거나 대시보드가 없으면 묶지 않는다(이름순 한 목록) · 다시 불러도 같다", () => {
+		const tax = sampleTaxonomy();
+		const flat = tax.entries.D.map((e) => e.value);
+		tax.canon = parseDashboard(["## D — Doctrine", "### 구원", "[[🔖십자가]] [[🔖부활]]"].join("\n"));
+		applyCanonGroups(tax);
+		expect(tax.groups.D).toEqual([]);
+		expect(tax.entries.D.every((e) => e.group === "")).toBe(true);
+		tax.canon = parseDashboard(text);
+		applyCanonGroups(tax);
+		expect(tax.groups.D).toHaveLength(2);
+		tax.canon = null;
+		applyCanonGroups(tax);
+		expect(tax.groups.D).toEqual([]);
+		expect(tax.entries.D.map((e) => e.value)).toEqual(flat);
+	});
+
+	it("묶음을 고르면 그 아래 값 가운데 하나라도 가진 노트 · 하위 값을 고르면 묶음은 풀린다 · 묶음별 노트 수", () => {
+		const tax = sampleTaxonomy();
+		tax.canon = parseDashboard(text);
+		applyCanonGroups(tax);
+		const notes = [
+			note("가", { doctrine: [L("🔖십자가"), L("🔖부활")] }),
+			note("나", { doctrine: [L("🔖십자가"), L("🔖성령님")] }),
+			note("다", { doctrine: [L("🔖성육신")] }),
+		];
+		const f = emptyFilter();
+		const all = runQuery(notes, compileFilter(f, tax));
+		// 한 노트가 같은 묶음의 값을 둘 가져도 한 번만 센다
+		expect(all.facets.groupsBy.D.get("구원")).toBe(2);
+		expect(all.facets.groupsBy.D.get("하나님")).toBe(2);
+		pickInclude(f, "D", "구원", tax);
+		expect(runQuery(notes, compileFilter(f, tax)).hits.map((h) => h.name)).toEqual(["가", "나"]);
+		// 「모두」 축이라 묶음 둘을 고르면 두 묶음의 값을 다 가진 노트
+		pickInclude(f, "D", "하나님", tax);
+		expect(runQuery(notes, compileFilter(f, tax)).hits.map((h) => h.name)).toEqual(["나"]);
+		pickInclude(f, "D", "🔖부활", tax);
+		expect(f.axes.D.include).toEqual(["하나님", "🔖부활"]);
+		pickInclude(f, "D", "구원", tax);
+		expect(f.axes.D.include).toEqual(["하나님", "구원"]);
 	});
 });

@@ -1,5 +1,5 @@
 import { codeOf, folderAxis, markerAxis } from "./taxonomy";
-import { bareOf, linkName, nfc, stripVariation } from "./text";
+import { bareOf, compareKo, linkName, nfc, stripVariation } from "./text";
 import { AXES, AxisId, AxisMarkers, Canon, DEFAULT_MARKERS, Taxonomy } from "./types";
 
 /**
@@ -21,7 +21,7 @@ export function canonKey(name: string): string {
 
 export function emptyCanon(): Canon {
 	const rec = <T>(make: () => T): Record<AxisId, T> => ({ W: make(), O: make(), R: make(), D: make() });
-	return { values: rec(() => new Set<string>()), bares: rec(() => new Set<string>()), names: rec(() => [] as string[]), groups: new Set(), groupNames: [], total: 0 };
+	return { values: rec(() => new Set<string>()), bares: rec(() => new Set<string>()), names: rec(() => [] as string[]), groups: new Set(), groupNames: [], subs: rec(() => [] as { name: string; values: string[] }[]), total: 0 };
 }
 
 const LINK = /(!?)\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
@@ -33,6 +33,9 @@ export function parseDashboard(text: string, markers: AxisMarkers = DEFAULT_MARK
 	if (fm) body = body.slice(fm[0].length);
 
 	let section: AxisId | null = null;
+	/** 축 머리글의 깊이(#의 수) · 그 아래 소제목 — 소제목은 축 머리글보다 깊은 머리글만 */
+	let sectionLevel = 0;
+	let sub = "";
 	let fenced = false;
 	for (const line of body.split(/\r?\n/)) {
 		if (/^\s*(```|~~~)/.test(line)) {
@@ -40,12 +43,20 @@ export function parseDashboard(text: string, markers: AxisMarkers = DEFAULT_MARK
 			continue;
 		}
 		if (fenced) continue;
-		const head = /^\s{0,3}#{1,6}\s+(.*)$/.exec(line);
+		const head = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(line);
 		if (head) {
 			// 머리글 안의 링크 글자는 빼고 낱말만 본다(「### [[📖 100 신학]]」은 축을 바꾸지 않는다)
-			const words = head[1].replace(LINK, " ");
+			const words = head[2].replace(LINK, " ");
 			const axis = folderAxis(words) ?? headAxis(words);
-			if (axis) section = axis;
+			if (axis) {
+				section = axis;
+				sectionLevel = head[1].length;
+				sub = "";
+			} else {
+				// 축 머리글 아래의 글자뿐인 소제목(「### 성경학」)이 작은 묶음 — 같은 깊이 · 더 얕은 머리글이 오면 묶음이 끝난다
+				const title = words.replace(/\s+/g, " ").trim();
+				sub = section && head[1].length > sectionLevel && title && title === head[2].replace(/\s+/g, " ").trim() ? title : "";
+			}
 		}
 		LINK.lastIndex = 0;
 		let m: RegExpExecArray | null;
@@ -69,12 +80,60 @@ export function parseDashboard(text: string, markers: AxisMarkers = DEFAULT_MARK
 			if (canon.values[axis].has(key)) continue;
 			canon.values[axis].add(key);
 			canon.names[axis].push(name);
+			if (sub && axis === section) {
+				let box = canon.subs[axis].find((s) => s.name === sub);
+				if (!box) canon.subs[axis].push((box = { name: sub, values: [] }));
+				box.values.push(key);
+			}
 			const bare = canonKey(bareOf(name));
 			if (bare) canon.bares[axis].add(bare);
 		}
 	}
 	canon.total = AXES.reduce((n, a) => n + canon.values[a].size, 0);
 	return canon;
+}
+
+/** 대시보드의 소제목으로 묶는 축 — 값이 많은 D만(World는 📖 노트가, Route는 일의 차례가 정한다) */
+export const GROUPED_BY_CANON: AxisId[] = ["D"];
+
+/**
+ * 대시보드의 소제목대로 값을 묶는다 — 값의 `group`과 `tax.groups`를 채우고, 값의 차례를 대시보드에 적힌 순서로 바꾼다.
+ * 묶음이 둘 이상일 때만(하나뿐이면 묶을 까닭이 없다). 대시보드가 없거나 소제목이 없으면 예전처럼 이름순 한 목록.
+ * 대시보드에 없는 값은 묶음 없이 맨 뒤에 남는다. 대시보드가 바뀔 때마다 다시 부른다.
+ */
+export function applyCanonGroups(tax: Taxonomy): void {
+	for (const axis of GROUPED_BY_CANON) {
+		const entries = tax.entries[axis];
+		for (const e of entries) e.group = "";
+		tax.groups[axis] = [];
+		entries.sort((a, b) => compareKo(a.bare, b.bare));
+		const subs = tax.canon?.subs[axis] ?? [];
+		const order = new Map<string, number>();
+		const groupOf = new Map<string, string>();
+		for (const s of subs) {
+			for (const key of s.values) {
+				if (order.has(key)) continue;
+				order.set(key, order.size);
+				groupOf.set(key, s.name);
+			}
+		}
+		const used = new Set<string>();
+		for (const e of entries) {
+			const g = groupOf.get(canonKey(e.value));
+			if (g) used.add(g);
+		}
+		// 값 이름과 겹치는 소제목은 묶음으로 쓰지 않는다(조건에서 값과 묶음을 가릴 수 없다)
+		const names = subs.map((s) => s.name).filter((n) => used.has(n) && !tax.byValue[axis].has(n));
+		if (names.length < 2) continue;
+		const ok = new Set(names);
+		for (const e of entries) {
+			const g = groupOf.get(canonKey(e.value));
+			e.group = g && ok.has(g) ? g : "";
+		}
+		tax.groups[axis] = names;
+		const rank = (e: { value: string; group: string }) => (e.group ? (order.get(canonKey(e.value)) ?? 0) : Number.MAX_SAFE_INTEGER);
+		entries.sort((a, b) => rank(a) - rank(b) || compareKo(a.bare, b.bare));
+	}
 }
 
 /** 「W — 지식 영역」처럼 축 글자만 적은 머리글 */

@@ -1,4 +1,4 @@
-import { cloneFilter, filterKey, FilterState } from "./query";
+import { cloneFilter, filterKey, FilterState, isEmptyFilter } from "./query";
 import type { SavedView } from "./settings-data";
 
 /**
@@ -34,8 +34,11 @@ export function favoriteNameProblem(views: SavedView[], name: string, skip = -1)
 	return null;
 }
 
-export function addFavorite(views: SavedView[], name: string, f: FilterState): SavedView[] {
-	return [...views, { name: name.trim(), filter: favoriteFilter(f) }];
+/** 조합과 함께 기억할 화면 모양 — 보기(목록 · 지도 · 교차표 · 흐름)와 정렬 */
+export type FavoriteLook = Pick<SavedView, "view" | "sort" | "sortReverse">;
+
+export function addFavorite(views: SavedView[], name: string, f: FilterState, look: FavoriteLook = {}): SavedView[] {
+	return [...views, { name: name.trim(), filter: favoriteFilter(f), ...look }];
 }
 
 export function renameFavorite(views: SavedView[], index: number, name: string): SavedView[] {
@@ -43,8 +46,8 @@ export function renameFavorite(views: SavedView[], index: number, name: string):
 }
 
 /** 그 즐겨찾기의 조합을 지금 조건으로 바꿔 담는다(이름은 그대로) */
-export function replaceFavorite(views: SavedView[], index: number, f: FilterState): SavedView[] {
-	return views.map((v, i) => (i === index ? { ...v, filter: favoriteFilter(f) } : v));
+export function replaceFavorite(views: SavedView[], index: number, f: FilterState, look: FavoriteLook = {}): SavedView[] {
+	return views.map((v, i) => (i === index ? { name: v.name, filter: favoriteFilter(f), ...look } : v));
 }
 
 export function removeFavorite(views: SavedView[], index: number): SavedView[] {
@@ -57,6 +60,36 @@ export function moveFavorite(views: SavedView[], index: number, delta: number): 
 	if (index < 0 || index >= views.length || to < 0 || to >= views.length) return views;
 	const out = views.slice();
 	const [item] = out.splice(index, 1);
+	out.splice(to, 0, item);
+	return out;
+}
+
+/** 「최근」에 남길 조합 수 */
+export const RECENT_MAX = 5;
+
+/**
+ * 방금 쓴 조합을 맨 앞에 둔다 — 같은 조합은 한 번만. 빈 조건과 즐겨찾기에 이미 있는 조합은 넣지 않는다(위에 이미 보인다).
+ * 바뀐 것이 없으면 받은 배열을 그대로 돌려준다.
+ */
+export function pushRecent(recent: FilterState[], favorites: SavedView[], f: FilterState, max = RECENT_MAX): FilterState[] {
+	const next = favoriteFilter(f);
+	if (isEmptyFilter(next) || findFavorite(favorites, next) >= 0) return recent;
+	const key = filterKey(next);
+	if (recent.length > 0 && filterKey(recent[0]) === key) return recent;
+	return [next, ...recent.filter((r) => filterKey(r) !== key)].slice(0, max);
+}
+
+/** 즐겨찾기에 담긴 조합은 「최근」에서 걷는다 */
+export function dropRecent(recent: FilterState[], f: FilterState): FilterState[] {
+	const key = filterKey(favoriteFilter(f));
+	return recent.filter((r) => filterKey(r) !== key);
+}
+
+/** 끌어다 놓기 — from 자리의 것을 to 자리 앞에 끼운다(차례 바꾸기). 자리가 같거나 벗어나면 그대로 */
+export function moveFavoriteTo(views: SavedView[], from: number, to: number): SavedView[] {
+	if (from === to || from < 0 || to < 0 || from >= views.length || to >= views.length) return views;
+	const out = views.slice();
+	const [item] = out.splice(from, 1);
 	out.splice(to, 0, item);
 	return out;
 }

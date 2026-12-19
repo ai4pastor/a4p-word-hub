@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addFavorite, favoriteFilter, favoriteNameProblem, findFavorite, moveFavorite, removeFavorite, renameFavorite, replaceFavorite } from "../src/favorites";
+import { addFavorite, dropRecent, favoriteFilter, favoriteNameProblem, findFavorite, moveFavorite, pushRecent, removeFavorite, renameFavorite, replaceFavorite } from "../src/favorites";
 import { emptyFilter, FilterState } from "../src/query";
 import { normalizeSettings } from "../src/settings-data";
 
@@ -78,5 +78,38 @@ describe("즐겨찾기", () => {
 		const s = normalizeSettings({ savedViews: [{ name: "주일 설교", filter: { axes: { W: { include: ["📩 203 대예배 설교"] } } } }] });
 		expect(s.savedViews).toHaveLength(1);
 		expect(findFavorite(s.savedViews, filter((f) => (f.axes.W.include = ["📩 203 대예배 설교"])))).toBe(0);
+	});
+});
+
+describe("최근 조합", () => {
+	const other = filter((f) => (f.axes.O.include = ["🏷️ 설교"]));
+
+	it("방금 쓴 조합이 맨 앞에 — 같은 조합은 한 번만, 다섯 개까지", () => {
+		let list = pushRecent([], [], sermon);
+		list = pushRecent(list, [], cross);
+		list = pushRecent(list, [], sermon);
+		expect(list.map((f) => findFavorite([{ name: "s", filter: sermon }], f))).toEqual([0, -1]);
+		expect(list).toHaveLength(2);
+		for (let i = 0; i < 8; i++) list = pushRecent(list, [], filter((f) => (f.text = `글자${i}`)));
+		expect(list).toHaveLength(5);
+		expect(list[0].text).toBe("글자7");
+	});
+
+	it("빈 조건 · 맨 앞과 같은 조합 · 즐겨찾기에 있는 조합은 넣지 않는다(받은 배열 그대로)", () => {
+		const one = pushRecent([], [], sermon);
+		expect(pushRecent(one, [], emptyFilter())).toBe(one);
+		expect(pushRecent(one, [], sermon)).toBe(one);
+		expect(pushRecent(one, addFavorite([], "십자가", cross), cross)).toBe(one);
+	});
+
+	it("탐색기에서 고른 묶음은 떼고 남긴다 · 즐겨찾기에 담으면 최근에서 걷는다", () => {
+		const scoped = filter((f) => {
+			f.axes.O.include = ["🏷️ 설교"];
+			f.scope = { label: "폴더", folders: ["300. 설교"], files: [] };
+		});
+		const list = pushRecent(pushRecent([], [], sermon), [], scoped);
+		expect(list[0].scope).toBeNull();
+		expect(dropRecent(list, other)).toHaveLength(1);
+		expect(dropRecent(list, cross)).toHaveLength(2);
 	});
 });

@@ -43,7 +43,9 @@ export function groupOfValue(tax: Taxonomy, axis: AxisId, value: string, axisNam
 		if (tax.groups.W.includes(value)) return { section, sub: displayValue(value), kind: axis };
 		return { section, sub: OFF_LIST_SUB, kind: axis };
 	}
-	return { section, sub: entry ? "" : OFF_LIST_SUB, kind: axis };
+	if (!entry) return { section, sub: OFF_LIST_SUB, kind: axis };
+	// 대시보드의 소제목으로 묶인 축(D)은 그 묶음 아래에 — 묶음에 들지 않은 값은 「그 밖」
+	return { section, sub: tax.groups[axis].length > 0 ? entry.group || "그 밖" : "", kind: axis };
 }
 
 /**
@@ -79,7 +81,8 @@ export function sortCounted(tax: Taxonomy, list: CountedValue[]): CountedValue[]
 		const ka = known(a);
 		const kb = known(b);
 		if (ka !== kb) return ka ? -1 : 1;
-		if (ka && a.axis !== "D") return ranks[a.axis](a.value) - ranks[a.axis](b.value);
+		// 묶음이 있는 축은 묶음끼리 붙어 있어야 머리글이 한 번씩만 나온다
+		if (ka && (a.axis !== "D" || tax.groups.D.length > 0)) return ranks[a.axis](a.value) - ranks[a.axis](b.value);
 		return b.count - a.count || a.value.localeCompare(b.value, "ko");
 	});
 }

@@ -8,6 +8,7 @@
 		open: Array.from(plugin.session.openGroups),
 		expanded: Array.from(plugin.session.expanded),
 		views: plugin.settings.savedViews,
+		recent: plugin.settings.recentFilters,
 	};
 	const ui = await H.openHub();
 	const modal = document.querySelector(".a4p-hub-modal");
@@ -203,8 +204,9 @@
 
 		// ── 8. 즐겨찾기 ──
 		plugin.settings.savedViews = [];
+		plugin.settings.recentFilters = [];
 		ui.renderFav();
-		const favs = () => Array.from(modal.querySelectorAll(".a4p-hub-favs .a4p-hub-fav:not(.is-add)"));
+		const favs = () => Array.from(modal.querySelectorAll(".a4p-hub-favs .a4p-hub-fav:not(.is-add):not(.is-recent)"));
 		const addBtn = modal.querySelector(".a4p-hub-favs .a4p-hub-fav.is-add");
 		const comboKey = JSON.stringify(f().axes);
 		if (check("조건이 걸려 있으면 맨 위에 「지금 조합 담기」가 보인다", addBtn && modal.querySelector(".a4p-hub-favs").nextElementSibling?.classList.contains("a4p-hub-active"))) {
@@ -217,7 +219,7 @@
 				await sleep(60);
 				nm.querySelector(".mod-cta").click();
 				await waitFor(() => favs().length === 1, 3000);
-				check("즐겨찾기 줄에 담기고, 지금 조합이라 켜진 모양", favs().length === 1 && favs()[0].textContent === "확인용 조합" && favs()[0].classList.contains("is-on") && !modal.querySelector(".a4p-hub-fav.is-add"));
+				check("즐겨찾기 줄에 담기고, 지금 조합이라 켜진 모양", favs().length === 1 && favs()[0].querySelector(".a4p-hub-fav-name").textContent === "확인용 조합" && favs()[0].classList.contains("is-on") && !modal.querySelector(".a4p-hub-fav.is-add"));
 				check("data.json에 남는다(예전 「저장한 보기」 자리)", plugin.settings.savedViews.length === 1 && plugin.settings.savedViews[0].name === "확인용 조합");
 			}
 			await H.closeModals();
@@ -244,6 +246,7 @@
 		await closeMenu();
 		await H.closeModals();
 		plugin.settings.savedViews = saved.views;
+		plugin.settings.recentFilters = saved.recent;
 		plugin.session.filter = JSON.parse(saved.filter);
 		plugin.session.openGroups = new Set(saved.open);
 		plugin.session.expanded = new Set(saved.expanded);

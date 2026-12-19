@@ -687,19 +687,72 @@ export class HubActions {
 
 	// ── 노트 하나 ──────────────────────────────────────────
 
-	/** 미리보기의 「+」 — 그 축의 값 하나를 골라 더한다(route는 바꿈) */
+	/**
+	 * 방금 고른 값(축마다 다섯 개까지) — 같은 값을 여러 노트에 이어 붙일 때 고르기 창 맨 위에서 바로 고르게.
+	 * 창을 닫으면 잊는다(기억해 둘 까닭이 없다).
+	 */
+	private recent: Record<AxisId, string[]> = { W: [], O: [], R: [], D: [] };
+
+	private remember(axis: AxisId, value: string): void {
+		this.recent[axis] = [value, ...this.recent[axis].filter((v) => v !== value)].slice(0, 5);
+	}
+
+	/** 그 축의 값 목록 — 맨 위에 「방금 쓴 값」, 그 아래는 제 묶음 그대로. skip = 이미 가진 값처럼 빼고 보일 것 */
+	private addItems(axis: AxisId, skip?: (e: ValueEntry) => boolean): PickItem[] {
+		const items = this.entryItems([axis], skip);
+		const byValue = new Map(items.map((it) => [HubActions.split(it).value, it]));
+		const recent = this.recent[axis].map((v) => byValue.get(v)).filter((it): it is PickItem => !!it);
+		if (recent.length === 0) return items;
+		for (const it of items) if (!it.sub) it.sub = "모든 값";
+		return [...recent.map((it) => ({ ...it, sub: "방금 쓴 값" })), ...items];
+	}
+
+	/** 미리보기의 「+」 · 키 하나로 분류 — 그 축의 값 하나를 골라 더한다(route는 바꿈) */
 	pickAdd(path: string, axis: AxisId, have: string[], onDone: () => void): void {
 		const single = axis === "R";
-		const items = this.entryItems([axis], (e) => !single && have.includes(e.value));
+		const items = this.addItems(axis, (e) => !single && have.includes(e.value));
 		new ListPicker(this.app, single ? "단계 고르기" : `더할 ${this.axisName(axis)} 값 고르기 — PKM 폴더의 값 안에서`, items, async (it) => {
 			const { value } = HubActions.split(it);
+			this.remember(axis, value);
 			const op: EditOp = single ? { kind: "set", axis, value } : { kind: "add", axis, value };
 			if (await this.now(path, [op], single ? `단계 → ${value}` : `${value} 더하기`)) onDone();
 		}, `PKM 폴더에 ${this.axisName(axis)} 값이 없습니다`).open();
 	}
 
+	/** 키 하나로 분류(고른 줄이 여럿일 때) — 그 축의 값 하나를 골라 고른 노트 모두에 붙인다(미리보기 → 적용) */
+	bulkAxis(records: NoteRecord[], axis: AxisId): void {
+		const single = axis === "R";
+		const title = single ? `노트 ${records.length.toLocaleString()}개의 단계 정하기` : `노트 ${records.length.toLocaleString()}개에 더할 ${this.axisName(axis)} 값 고르기`;
+		new ListPicker(this.app, title, this.addItems(axis), (it) => {
+			const { value } = HubActions.split(it);
+			this.remember(axis, value);
+			const op: EditOp = single ? { kind: "set", axis, value } : { kind: "add", axis, value };
+			this.confirm(records.map((r) => r.path), [op], single ? `단계 → ${value}` : `${value} 더하기`);
+		}, `PKM 폴더에 ${this.axisName(axis)} 값이 없습니다`).open();
+	}
+
+	/** 키 하나로 분류 — 고른 노트 모두에 태그 하나를 더한다(미리보기 → 적용) */
+	bulkTag(records: NoteRecord[]): void {
+		const items: PickItem[] = this.tagItems().map((t) => ({ value: t.key.slice(t.key.indexOf("\n") + 1), label: t.label, hint: t.hint }));
+		new TagPicker(this.app, `노트 ${records.length.toLocaleString()}개에 더할 태그 — 고르거나 새 이름을 적고 Enter`, items, new Set(), (tag) => {
+			this.confirm(records.map((r) => r.path), [{ kind: "tagAdd", value: tag }], `#${tag} 더하기`);
+		}).open();
+	}
+
+	/**
+	 * 숫자 키 — 단계를 바로 정한다. 노트 하나는 묻지 않고 쓰고(되돌리기로 돌린다) 바뀌었으면 true,
+	 * 여럿이면 미리보기 창을 띄우고 false.
+	 */
+	async routeTo(paths: string[], value: string): Promise<boolean> {
+		const ops: EditOp[] = [{ kind: "set", axis: "R", value }];
+		this.remember("R", value);
+		if (paths.length === 1) return this.now(paths[0], ops, `단계 → ${value}`);
+		this.confirm(paths, ops, `단계 → ${value}`);
+		return false;
+	}
+
 	/** 미리보기 태그 줄의 「+」 — 볼트에서 쓰는 태그 가운데 고르거나 새 태그를 적어 더한다 */
-	pickTag(path: string, have: string[]): void {
+	pickTag(path: string, have: string[], onDone?: () => void): void {
 		const counts = new Map<string, number>();
 		for (const rec of this.plugin.store.index.list()) {
 			for (const t of rec.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -707,8 +760,8 @@ export class HubActions {
 		const items: PickItem[] = Array.from(counts.entries())
 			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 			.map(([tag, n]) => ({ value: tag, label: `#${tag}`, hint: `노트 ${n.toLocaleString()}개` }));
-		new TagPicker(this.app, "더할 태그 — 고르거나 새 이름을 적고 Enter", items, new Set(have), (tag) => {
-			void this.now(path, [{ kind: "tagAdd", value: tag }], `#${tag} 더하기`);
+		new TagPicker(this.app, "더할 태그 — 고르거나 새 이름을 적고 Enter", items, new Set(have), async (tag) => {
+			if (await this.now(path, [{ kind: "tagAdd", value: tag }], `#${tag} 더하기`)) onDone?.();
 		}).open();
 	}
 

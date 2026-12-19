@@ -65,6 +65,11 @@ export interface Canon {
 	/** World 묶음 이름(다듬은 것) */
 	groups: Set<string>;
 	groupNames: string[];
+	/**
+	 * 축별 작은 묶음 — 그 축 머리글 아래의 소제목(「### 성경학」)과 그 아래 적힌 값(다듬은 이름), 적힌 순서대로.
+	 * 값이 많은 D를 왼쪽 칸 · 고르기 창에서 묶어 보일 때 쓴다(World의 묶음은 📖 노트가 정한다).
+	 */
+	subs: Record<AxisId, { name: string; values: string[] }[]>;
 	/** 네 축의 값 수(묶음 제외) */
 	total: number;
 }
