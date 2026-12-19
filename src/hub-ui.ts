@@ -7,6 +7,7 @@ import { addFavorite, FAVORITES_MAX, favoriteFilter, favoriteNameProblem, findFa
 import { NameModal } from "./name-modal";
 import { shortDate } from "./note-meta";
 import { ListPicker, PickItem } from "./picker";
+import { groupOfValue, valueRanks } from "./pick-groups";
 import { PreviewPane, PreviewSnapshot } from "./preview-pane";
 import {
 	activeCount,
@@ -152,6 +153,8 @@ export class HubUI extends Component {
 	private pendingCursor: { path: string; until: number } | null = null;
 	/** 왼쪽에서 방금 누른 줄과 그때의 화면 자리 — 다시 그린 뒤에도 같은 자리에 오게 붙든다 */
 	private pin: { key: string; top: number } | null = null;
+	/** 대분류 줄을 한 번 누르기 직전의 모습 — 두 번 누르기로 밝혀지면 이 모습으로 되돌리고 펼침만 뒤집는다 */
+	private groupUndo: { group: string; filter: FilterState; open: boolean; listTop: number; rendered: number; selected: Set<string>; cursor: string | null; at: number } | null = null;
 
 	constructor(
 		private plugin: WordHubPlugin,
@@ -696,9 +699,9 @@ export class HubUI extends Component {
 				this.moreBtn(g, axis, group);
 				g.createSpan({ cls: "a4p-hub-fv-n", text: n.toLocaleString() });
 				g.title = groupOn
-					? `이 영역 전체를 보는 중 · 다시 누르면 풀기 · 아래 값을 누르면 그 값만`
-					: `누르면 이 영역 전체 · 화살표를 누르면 펼치기 / 접기 · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
-				this.bindValue(g, axis, group);
+					? `이 영역 전체를 보는 중 · 다시 누르면 풀기 · 아래 값을 누르면 그 값만 · 두 번 누르면 ${open ? "접기" : "펼치기"}`
+					: `누르면 이 영역 전체 · 두 번 누르거나 화살표를 누르면 ${open ? "접기" : "펼치기"} · ${KEY.alt}+누르면 빼고 보기 · 우클릭하면 할 일`;
+				this.bindGroup(g, group);
 				shown++;
 				if (open) {
 					const inner = wrap.createDiv({ cls: "a4p-hub-sub" });
@@ -880,6 +883,58 @@ export class HubUI extends Component {
 		});
 	}
 
+	/**
+	 * 대분류 줄 — 한 번 누르면 그 영역 전체를 고르고(다시 누르면 풀기), 두 번 누르면 펼치기 / 접기만 한다.
+	 * 두 번 누르기의 첫 클릭은 이미 「고르기」로 처리된 뒤라, 둘째 클릭에서 첫 클릭 전의 모습으로 되돌리고 펼침만 뒤집는다.
+	 * (첫 클릭을 잠깐 기다렸다 처리하면 한 번 누르기가 굼떠진다.)
+	 */
+	private bindGroup(el: HTMLElement, group: string): void {
+		el.dataset.key = `m|W|${group}`;
+		el.addEventListener("click", (e) => {
+			this.pinTo(el);
+			if (e.detail >= 2) {
+				if (e.detail === 2) this.toggleGroupOnly(group);
+				return;
+			}
+			this.groupUndo = {
+				group,
+				filter: cloneFilter(this.session.filter),
+				open: this.session.openGroups.has(group),
+				listTop: this.listEl.scrollTop,
+				rendered: this.rendered,
+				selected: new Set(this.selected),
+				cursor: this.cursor,
+				at: Date.now(),
+			};
+			this.pick("W", group, e.altKey);
+		});
+		el.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.valueMenu(e, "W", group);
+		});
+	}
+
+	/** 두 번 누르기 — 조건은 첫 클릭 전 그대로 두고, 그 대분류의 펼침만 뒤집는다 */
+	private toggleGroupOnly(group: string): void {
+		const undo = this.groupUndo;
+		this.groupUndo = null;
+		const fresh = undo && undo.group === group && Date.now() - undo.at < 1500 ? undo : null;
+		const wasOpen = fresh ? fresh.open : this.session.openGroups.has(group);
+		if (fresh) {
+			this.session.filter = fresh.filter;
+			this.selected = fresh.selected;
+			this.cursor = fresh.cursor;
+		}
+		if (wasOpen) this.session.openGroups.delete(group);
+		else this.session.openGroups.add(group);
+		this.plugin.saveSessionSoon();
+		this.refresh(true);
+		if (!fresh) return;
+		// 첫 클릭이 목록을 맨 위로 올렸다 — 보던 자리로
+		if (fresh.rendered > this.rendered) this.appendRows(fresh.rendered - this.rendered);
+		this.listEl.scrollTop = fresh.listTop;
+	}
+
 	private moreRow(parent: HTMLElement, key: string, total: number, visible: number): void {
 		const expanded = this.session.expanded.has(key);
 		if (!expanded && total <= visible) return;
@@ -967,7 +1022,8 @@ export class HubUI extends Component {
 		const items: PickItem[] = this.store.taxonomy.entries[axis].map((e) => ({
 			value: e.value,
 			label: e.value,
-			hint: [e.group, (counts.get(e.value) ?? 0).toLocaleString()].filter(Boolean).join(" · "),
+			hint: `노트 ${(counts.get(e.value) ?? 0).toLocaleString()}개`,
+			...groupOfValue(this.store.taxonomy, axis, e.value, this.axisName(axis)),
 		}));
 		new ListPicker(this.app, `${this.axisName(axis)} 값 찾기 — PKM 폴더의 값 안에서`, items, (it) => {
 			if (!this.session.filter.axes[axis].include.includes(it.value)) this.pick(axis, it.value);
@@ -2005,6 +2061,18 @@ export class HubUI extends Component {
 		}).open();
 	}
 
+	/** 축별 값 목록 → 고르기 창의 항목. 축별로 모으고(World는 대분류별로) PKM 폴더의 순서로 줄 세운다 */
+	private axisItems(lists: Record<AxisId, string[]>): PickItem[] {
+		const tax = this.store.taxonomy;
+		return AXES.flatMap((a) => {
+			const rank = valueRanks(tax, a);
+			return lists[a]
+				.slice()
+				.sort((x, y) => rank(x) - rank(y) || compareKo(x, y))
+				.map((v) => ({ value: v, label: v, ...groupOfValue(tax, a, v, this.axisName(a)) }));
+		});
+	}
+
 	// ── 점검 ──────────────────────────────────────────────
 
 	private renderHealth(): void {
@@ -2081,7 +2149,7 @@ export class HubUI extends Component {
 			line.createSpan({ text: `한 번도 안 쓴 값 ${unused}개 — ` });
 			const show = line.createSpan({ cls: "a4p-hub-clear", text: "보기" });
 			show.addEventListener("click", () => {
-				const items: PickItem[] = AXES.flatMap((a) => h.unused[a].map((v) => ({ value: v, label: v, hint: this.axisName(a) })));
+				const items = this.axisItems(h.unused);
 				new ListPicker(this.app, "한 번도 안 쓴 값 — 고르면 값 노트를 엽니다", items, (it) => {
 					const entry = findEntry(this.store.taxonomy, it.value);
 					const note = entry?.path ? this.app.vault.getAbstractFileByPath(entry.path) : null;
@@ -2169,7 +2237,7 @@ export class HubUI extends Component {
 			line.createSpan({ text: `${title} ${total}개 — ` });
 			const show = line.createSpan({ cls: "a4p-hub-clear", text: "보기" });
 			show.addEventListener("click", () => {
-				const items: PickItem[] = AXES.flatMap((a) => lists[a].map((v) => ({ value: v, label: v, hint: this.axisName(a) })));
+				const items = this.axisItems(lists);
 				new ListPicker(this.app, `${title} — ${hint}`, items, (it) => {
 					if (!open) return;
 					const entry = findEntry(this.store.taxonomy, it.value);

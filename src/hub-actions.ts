@@ -8,6 +8,7 @@ import { KnownProp, PropKind, PropModal } from "./prop-modal";
 import type WordHubPlugin from "./main";
 import { badNameChar, NameModal } from "./name-modal";
 import { ListPicker, PickItem, TagPicker } from "./picker";
+import { CountedValue, groupOfValue, sortCounted, TAG_SECTION } from "./pick-groups";
 import { nearest } from "./similar";
 import { findEntry, folderAxis, markerAxis } from "./taxonomy";
 import { noteNameProblem, TrashedNote, TrashLog } from "./trash-log";
@@ -40,7 +41,7 @@ export class HubActions {
 		for (const axis of axes) {
 			for (const e of this.tax.entries[axis]) {
 				if (skip?.(e)) continue;
-				items.push({ value: `${axis}\n${e.value}`, label: e.value, hint: [this.axisName(axis), e.group].filter(Boolean).join(" · ") });
+				items.push({ value: `${axis}\n${e.value}`, label: e.value, ...groupOfValue(this.tax, axis, e.value, this.axisName(axis)) });
 			}
 		}
 		return items;
@@ -51,23 +52,28 @@ export class HubActions {
 		return { axis: item.value.slice(0, i) as AxisId, value: item.value.slice(i + 1) };
 	}
 
-	/** 고른 노트들이 가진 값(많은 순) — 빼기 · 바꾸기에서 고를 목록 */
+	/**
+	 * 고른 노트들이 가진 값 — 빼기 · 바꾸기에서 고를 목록. 축별로 모으고(W · O · R · D), World는 대분류별로.
+	 * 축 안의 차례는 `sortCounted`(World · Outcome · Route는 PKM 폴더 순서, D는 많이 쓰인 순).
+	 */
 	private presentItems(records: NoteRecord[], axes: AxisId[] = AXES): PickItem[] {
-		const counts = new Map<string, number>();
+		const counts = new Map<string, CountedValue>();
 		for (const rec of records) {
 			for (const axis of axes) {
 				for (const v of [...rec.values[axis], ...rec.plain[axis]]) {
 					const key = `${axis}\n${v}`;
-					counts.set(key, (counts.get(key) ?? 0) + 1);
+					const seen = counts.get(key);
+					if (seen) seen.count++;
+					else counts.set(key, { axis, value: v, count: 1 });
 				}
 			}
 		}
-		return Array.from(counts.entries())
-			.sort((a, b) => b[1] - a[1])
-			.map(([key, n]) => {
-				const { axis, value } = HubActions.split({ value: key, label: "" });
-				return { value: key, label: value, hint: `${this.axisName(axis)} · 노트 ${n}개` };
-			});
+		return sortCounted(this.tax, Array.from(counts.values())).map((x) => ({
+			value: `${x.axis}\n${x.value}`,
+			label: x.value,
+			hint: `노트 ${x.count.toLocaleString()}개`,
+			...groupOfValue(this.tax, x.axis, x.value, this.axisName(x.axis)),
+		}));
 	}
 
 	// ── 쓰기 ──────────────────────────────────────────────
@@ -151,7 +157,7 @@ export class HubActions {
 
 	private static multi(item: PickItem): MultiItem {
 		const { axis } = HubActions.split(item);
-		return { key: item.value, label: item.label, hint: item.hint, kind: axis };
+		return { key: item.value, label: item.label, hint: item.hint, kind: axis, section: item.section, sub: item.sub };
 	}
 
 	/** 볼트의 태그(많이 쓴 순) — records를 주면 그 노트들이 가진 태그만 */
@@ -162,7 +168,7 @@ export class HubActions {
 		}
 		return Array.from(counts.entries())
 			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-			.map(([tag, n]) => ({ key: `${HubActions.TAG}\n${tag}`, label: `#${tag}`, hint: `태그 · 노트 ${n.toLocaleString()}개`, kind: "tag" }));
+			.map(([tag, n]) => ({ key: `${HubActions.TAG}\n${tag}`, label: `#${tag}`, hint: `노트 ${n.toLocaleString()}개`, kind: "tag", section: TAG_SECTION }));
 	}
 
 	/** 고른 열쇠들 → 고칠 내용. 값은 더하기/빼기, 태그는 태그 더하기/빼기 */
@@ -195,7 +201,7 @@ export class HubActions {
 			cta: (n) => (n > 0 ? `${n}개 더하기 — 미리보기` : "더할 것을 골라 주세요"),
 			create: (query) => {
 				const name = tagName(query);
-				return name ? { key: `${HubActions.TAG}\n${name}`, label: `#${name}`, hint: "새 태그로 더하기", kind: "tag" } : null;
+				return name ? { key: `${HubActions.TAG}\n${name}`, label: `#${name}`, hint: "새 태그로 더하기", kind: "tag", section: TAG_SECTION } : null;
 			},
 			onSubmit: (keys) => {
 				const { ops, names } = this.multiOps(keys, true);
@@ -341,9 +347,13 @@ export class HubActions {
 	pickTarget(axis: AxisId, from: string, paths: string[]): void {
 		const near = new Set(nearest(from, this.tax.entries[axis], 3).map((e) => e.value));
 		const items = this.entryItems([axis], (e) => e.value === from);
-		// 이름이 가까운 값을 맨 위로
+		// 이름이 가까운 값을 맨 위에 따로 모은다 — 나머지는 제 묶음(World는 대분류) 그대로
 		items.sort((a, b) => Number(near.has(HubActions.split(b).value)) - Number(near.has(HubActions.split(a).value)));
-		for (const it of items) if (near.has(HubActions.split(it).value)) it.hint = `가까운 값 · ${it.hint ?? ""}`;
+		const anyNear = items.some((it) => near.has(HubActions.split(it).value));
+		for (const it of items) {
+			if (near.has(HubActions.split(it).value)) it.sub = "이름이 가까운 값";
+			else if (anyNear && !it.sub) it.sub = "모든 값";
+		}
 		new ListPicker(this.app, `「${from}」 → 무엇으로 바꿀까요? (${this.axisName(axis)} 값 안에서)`, items, (it) => {
 			const to = HubActions.split(it).value;
 			this.confirm(paths, [{ kind: "replace", axis, from, to }], `${from} → ${to}`);

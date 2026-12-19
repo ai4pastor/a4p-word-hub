@@ -81,6 +81,32 @@
 		await click(rowBy(gKey));
 		check("하위 값을 고른 채 대분류를 누르면 전체로 넓어지고 하위 값은 풀린다", JSON.stringify(f().axes.W.include) === JSON.stringify([group]), f().axes.W.include);
 
+		// ── 2-1. 대분류 줄을 두 번 누르면 펼치기 / 접기만 ──
+		await reset();
+		const dbl = async (el) => {
+			// 진짜 두 번 누르기와 같은 차례: 첫 클릭(detail 1) → 다시 그려진 줄에 둘째 클릭(detail 2)
+			el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+			await sleep(120);
+			rowBy(gKey).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
+			await sleep(350);
+		};
+		await click(rowBy(`m|W|${groups.find((g) => g !== group)}`));
+		const kept = JSON.stringify(f().axes);
+		const keptCount = ui.sorted.length;
+		ui.listEl.scrollTop = 300;
+		await sleep(60);
+		top = topOf(rowBy(gKey));
+		await dbl(rowBy(gKey));
+		check("대분류 줄을 두 번 누르면 펼쳐진다", !!rowBy(`m|W|${kids[0]}`) && rowBy(gKey).closest(".a4p-hub-grp").classList.contains("is-open"));
+		check("두 번 눌러도 조건 · 결과는 그대로다(그 영역이 골라지지 않는다)", JSON.stringify(f().axes) === kept && ui.sorted.length === keptCount && !rowBy(gKey).classList.contains("is-on"), f().axes.W);
+		check("보던 목록 자리도 그대로 · 누른 줄도 제자리", ui.listEl.scrollTop >= 250 && Math.abs(topOf(rowBy(gKey)) - top) <= 1, [ui.listEl.scrollTop, top, topOf(rowBy(gKey))]);
+		await dbl(rowBy(gKey));
+		check("다시 두 번 누르면 접힌다(조건은 그대로)", !rowBy(`m|W|${kids[0]}`) && JSON.stringify(f().axes) === kept);
+		await click(rowBy(gKey));
+		check("한 번 누르기는 예전처럼 그 영역을 고른다", f().axes.W.include.includes(group) && rowBy(gKey).classList.contains("is-on"));
+		await dbl(rowBy(gKey));
+		check("고른 대분류를 두 번 눌러도 고른 채로 접히기만 한다", f().axes.W.include.includes(group) && rowBy(gKey).classList.contains("is-on") && !rowBy(`m|W|${kids[0]}`));
+
 		// ── 3. 줄이 들고 나지 않는다 ──
 		await reset();
 		const wRows = keysIn(".a4p-hub-ax.is-W .a4p-hub-fv");

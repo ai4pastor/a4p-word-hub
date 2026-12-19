@@ -922,6 +922,69 @@ body {
 	gap: 12px;
 }
 
+/* ── 고르기 창의 묶음 — 축(World · Outcome · Route · D) · World 대분류 ──
+   옵시디언의 줄(suggestion-item) 안에 머리글과 값 줄을 함께 넣는다. 줄 자체의 여백 · 가리키는 바탕은 걷고, 값 줄에만 준다
+   (그대로 두면 머리글까지 가리키는 바탕이 칠해진다). */
+
+.suggestion-item.a4p-hub-pickwrap {
+	padding: 0;
+	background: transparent;
+}
+
+.suggestion-item.a4p-hub-pickwrap.is-selected {
+	background: transparent;
+}
+
+.a4p-hub-pickwrap > .a4p-hub-pick {
+	padding: var(--size-2-3) var(--size-4-3);
+	border-radius: var(--radius-m);
+}
+
+.a4p-hub-pickwrap.is-selected > .a4p-hub-pick {
+	background-color: var(--background-modifier-hover);
+}
+
+.a4p-hub-pick.is-indent,
+.a4p-hub-mp-row.is-indent {
+	margin-left: 14px;
+}
+
+.a4p-hub-pick-sec {
+	margin-top: 10px;
+	padding: 5px 10px 4px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	cursor: default;
+}
+
+.a4p-hub-pickwrap:first-child > .a4p-hub-pick-sec,
+.a4p-hub-mp-list > .a4p-hub-pick-sec:first-child {
+	margin-top: 0;
+}
+
+.a4p-hub-pick-sec.is-W { color: var(--hub-w-ink); border-bottom-color: rgba(var(--hub-w), 0.45); }
+.a4p-hub-pick-sec.is-O { color: var(--hub-o-ink); border-bottom-color: rgba(var(--hub-o), 0.45); }
+.a4p-hub-pick-sec.is-R { color: var(--hub-r-ink); border-bottom-color: rgba(var(--hub-r), 0.45); }
+.a4p-hub-pick-sec.is-D { color: var(--hub-d-ink); border-bottom-color: rgba(var(--hub-d), 0.45); }
+
+.a4p-hub-pick-sub {
+	padding: 6px 10px 2px 12px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	cursor: default;
+}
+
+/* 여러 개 고르는 창에서는 머리글이 스크롤해도 위에 붙어 있다 — 지금 어느 축을 보는지 잃지 않게 */
+.a4p-hub-mp-list > .a4p-hub-pick-sec {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: var(--background-primary);
+}
+
 .a4p-hub-pick-hint {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);

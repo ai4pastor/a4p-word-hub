@@ -1,4 +1,6 @@
 import { App, Modal } from "obsidian";
+import { Grouped } from "./pick-groups";
+import { renderHeads } from "./picker";
 import { displayValue } from "./text";
 
 /**
@@ -6,14 +8,13 @@ import { displayValue } from "./text";
  * 글자를 쳐서 좁히고, 누르거나 Enter로 고르고, 고른 것은 위에 칩으로 모인다.
  */
 
-export interface MultiItem {
+/** section · sub = 목록의 묶음 머리글(축 · World 대분류) · kind = 칩 색을 정하는 꼬리표(W · O · R · D · tag) */
+export interface MultiItem extends Grouped {
 	/** 고르면 돌려줄 값 */
 	key: string;
 	label: string;
-	/** 오른쪽에 흐리게 보일 글자(축 · 묶음 · 노트 수) */
+	/** 오른쪽에 흐리게 보일 글자(노트 수) */
 	hint?: string;
-	/** 칩 색을 정하는 꼬리표(W · O · R · D · tag) */
-	kind?: string;
 }
 
 export interface MultiPickOptions {
@@ -28,7 +29,7 @@ export interface MultiPickOptions {
 	emptyText?: string;
 }
 
-const SHOW_MAX = 200;
+const SHOW_MAX = 500;
 
 export class MultiPickModal extends Modal {
 	private picked = new Map<string, MultiItem>();
@@ -137,7 +138,10 @@ export class MultiPickModal extends Modal {
 		}
 		this.cursor = Math.min(this.cursor, this.shown.length - 1);
 		this.shown.forEach((item, i) => {
+			// 축 · 대분류가 바뀌는 자리에 머리글 — 글자를 쳐서 좁혀도 묶음 차례는 그대로다
+			renderHeads(el, i > 0 ? this.shown[i - 1] : undefined, item);
 			const row = el.createDiv({ cls: "a4p-hub-mp-row" });
+			row.toggleClass("is-indent", !!item.sub);
 			row.dataset.key = item.key;
 			row.createSpan({ cls: "a4p-hub-mp-check" });
 			row.createSpan({ cls: "a4p-hub-mp-label", text: displayValue(item.label) });
