@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dateFromName, dateFromProperty, shortDate } from "../src/note-meta";
-import { compareFolders, displayTitle, displayValue } from "../src/text";
+import { compareFolders, displayValue } from "../src/text";
 import { DEFAULT_PROPS } from "../src/types";
 import { buildRecord, dominantAxis, WordIndex } from "../src/word-index";
 import { L, note } from "./helpers";
@@ -38,14 +38,6 @@ describe("화면에 보일 글자", () => {
 		expect(displayValue("#태그")).toBe("#태그");
 		expect(displayValue("습관")).toBe("습관");
 	});
-
-	it("노트 제목 — 낱말을 잇는 밑줄만 가운뎃점으로", () => {
-		expect(displayTitle("청_사도신경 강해14_다시 오실 주님_롬10_9-10")).toBe("청 · 사도신경 강해14 · 다시 오실 주님 · 롬10_9-10");
-		expect(displayTitle("발췌_웨슬리 힐 주기도문_마6_13_hm")).toBe("발췌 · 웨슬리 힐 주기도문 · 마6_13 · hm");
-		expect(displayTitle("2024_01_회의")).toBe("2024_01 · 회의");
-		expect(displayTitle("밑줄 없는 제목")).toBe("밑줄 없는 제목");
-		expect(displayTitle("_")).toBe("_");
-	});
 });
 
 describe("노트 기록 만들기", () => {
@@ -63,7 +55,7 @@ describe("노트 기록 만들기", () => {
 		expect(rec.values.D).toEqual(["🔖십자가", "🔖부활"]);
 		expect(rec.tags).toEqual(["청소년부", "2026"]);
 		expect(rec.date).toBe("2026-11-29");
-		expect(rec.title).toBe("청_거울");
+		expect(rec.name).toBe("261129_청_거울");
 		expect(rec.top).toBe("300. 설교");
 		expect(rec.anyWord).toBe(true);
 	});
@@ -143,10 +135,7 @@ describe("폰에서도 켜지는 코드", () => {
 		expect(found).toEqual([]);
 	});
 
-	it("숫자 사이 밑줄은 그대로, 낱말을 잇는 밑줄만 가운뎃점으로", () => {
-		expect(displayTitle("청_사도신경 강해14_롬10_9-10")).toBe("청 · 사도신경 강해14 · 롬10_9-10");
-		expect(displayTitle("2024_01 계획")).toBe("2024_01 계획");
-		expect(displayTitle("_앞뒤_")).toBe("앞뒤");
+	it("낱말 뒤에 붙은 숫자는 날짜로 읽지 않는다", () => {
 		expect(dateFromName("회의록12026-03-01")).toBeNull();
 	});
 });

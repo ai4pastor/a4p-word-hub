@@ -55,21 +55,6 @@ export function displayValue(value: string): string {
 	return value.replace(/^((?:\p{Extended_Pictographic}[\uFE0F\u200D]*)+)(?=[^\s\uFE0F\u200D])/u, "$1 ");
 }
 
-/**
- * 화면에 보일 노트 제목 — 낱말을 잇는 밑줄을 「 · 」로. 「청_사도신경 강해14_롬10_9-10」 → 「청 · 사도신경 강해14 · 롬10_9-10」.
- * 숫자 사이의 밑줄(「롬10_9」 · 「2024_01」)은 한 덩어리라 그대로 둔다.
- */
-export function displayTitle(title: string): string {
-	// 정규식 뒤보기(look-behind)는 쓰지 않는다 — iOS 16.4 아래에서는 뒤보기가 든 파일 전체가 읽히지 않아 플러그인이 켜지지 않는다
-	const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= "0" && ch <= "9";
-	return (
-		title
-			.replace(/_+/g, (run: string, at: number) => (isDigit(title[at - 1]) && isDigit(title[at + run.length]) ? run : " · "))
-			.replace(/^ · | · $/g, "")
-			.trim() || title
-	);
-}
-
 const KO = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 
 export function compareKo(a: string, b: string): number {

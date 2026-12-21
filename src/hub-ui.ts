@@ -42,7 +42,7 @@ import {
 } from "./query";
 import { lastWord, suggest, Suggestion, SuggestSource } from "./suggest";
 import { describeTaxonomy, findEntry } from "./taxonomy";
-import { compareFolders, compareKo, displayTitle, displayValue, isNumberedFolder, nfc } from "./text";
+import { compareFolders, compareKo, displayValue, isNumberedFolder, nfc } from "./text";
 import { pickNext } from "./trash-log";
 import type { SavedView } from "./settings-data";
 import { AXES, AXIS_ICON, AXIS_KOR, AXIS_WORD, AxisId } from "./types";
@@ -1674,7 +1674,8 @@ export class HubUI extends Component {
 		}
 
 		const title = row.createSpan({ cls: "a4p-hub-title" });
-		this.markTitle(title, displayTitle(rec.title));
+		// 파일 이름 그대로 — 미리보기 머리줄 · 탐색기와 같은 글자여야 같은 노트로 읽힌다(앞 날짜를 떼거나 밑줄을 바꾸지 않는다)
+		this.markTitle(title, rec.name);
 		title.title = rec.path;
 		if (this.session.detail) this.rowCells(row, rec);
 
@@ -3122,7 +3123,7 @@ export class HubUI extends Component {
 			const next = this.nextAfter(rec.path);
 			void this.plugin.actions.routeTo([rec.path], entry.value).then((ok) => {
 				if (!ok) return;
-				this.plugin.notice(`단계 → ${entry.bare} · ${displayTitle(rec.title)} (잘못됐으면 「되돌리기」)`);
+				this.plugin.notice(`단계 → ${entry.bare} · ${rec.name} (잘못됐으면 「되돌리기」)`);
 				this.advance(rec.path, next);
 			});
 			return true;

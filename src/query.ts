@@ -821,7 +821,7 @@ export function sortHits(hits: NoteRecord[], key: SortKey, opts: SortOptions = {
 	const byDate = (a: NoteRecord, b: NoteRecord): number =>
 		Number(a.dateGuessed) - Number(b.dateGuessed) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) || b.mtime - a.mtime || compareKo(a.path, b.path);
 	const last = "\uffff";
-	if (key === "name") out.sort((a, b) => compareKo(a.title, b.title) || compareKo(a.path, b.path));
+	if (key === "name") out.sort((a, b) => compareKo(a.name, b.name) || compareKo(a.path, b.path));
 	else if (key === "mtime") out.sort((a, b) => b.mtime - a.mtime || compareKo(a.path, b.path));
 	else if (key === "folder") out.sort((a, b) => compareKo(parentOf(a.path), parentOf(b.path)) || byDate(a, b));
 	else if (key === "world") out.sort((a, b) => compareKo(a.values.W[0] ?? last, b.values.W[0] ?? last) || byDate(a, b));

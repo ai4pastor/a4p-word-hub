@@ -18,10 +18,8 @@ export interface NoteInput {
 
 export interface NoteRecord {
 	path: string;
-	/** 파일 이름(확장자 없음) */
+	/** 파일 이름(확장자 없음) — 목록 · 흐름 카드에도 이 이름을 그대로 보인다(다듬지 않는다) */
 	name: string;
-	/** 목록에 보일 제목 — 앞머리 날짜를 뗀 이름 */
-	title: string;
 	/** 찾기용 소문자 이름 */
 	lower: string;
 	folder: string;
@@ -88,12 +86,10 @@ export function buildRecord(input: NoteInput, props: PropertyNames): NoteRecord 
 	if (!date) date = dateFromTime(input.mtime || input.ctime || 0);
 
 	const tags = fm ? readTags(fm, props.tags).map(nfc) : [];
-	const title = fromName && fromName.rest.trim() ? fromName.rest.trim() : name;
 
 	return {
 		path,
 		name,
-		title,
 		lower: name.toLowerCase(),
 		folder: parentOf(path),
 		top: topOf(path),

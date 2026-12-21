@@ -1,7 +1,7 @@
 import { setTooltip } from "obsidian";
 import { shortDate } from "./note-meta";
 import { crossKey, crossTab, EMPTY, FilterState, heatLevel, QueryResult } from "./query";
-import { compareKo, displayTitle, displayValue } from "./text";
+import { compareKo, displayValue } from "./text";
 import { AXES, AxisId, Taxonomy, ValueEntry } from "./types";
 import { NoteRecord } from "./word-index";
 
@@ -251,7 +251,7 @@ export function renderBoard(el: HTMLElement, ctx: ViewContext): void {
 			const card = cards.createDiv({ cls: "a4p-hub-card2" });
 			card.draggable = true;
 			card.dataset.path = rec.path;
-			card.createDiv({ cls: "a4p-hub-card2-title", text: displayTitle(rec.title) });
+			card.createDiv({ cls: "a4p-hub-card2-title", text: rec.name });
 			const meta = card.createDiv({ cls: "a4p-hub-card2-meta" });
 			meta.createSpan({ text: shortDate(rec.date) });
 			const w = rec.values.W[0];

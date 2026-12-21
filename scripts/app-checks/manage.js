@@ -32,7 +32,7 @@
 			f.scope = { label: "확인용", folders: [H.DIR], files: [] };
 			f.text = text;
 		});
-		await waitFor(() => ui.sorted.length > 0 && ui.sorted.every((r) => r.title.includes(text)) && modal.querySelector(".a4p-hub-row"), 5000);
+		await waitFor(() => ui.sorted.length > 0 && ui.sorted.every((r) => r.name.includes(text)) && modal.querySelector(".a4p-hub-row"), 5000);
 	};
 	const rowOf = (path) => Array.from(modal.querySelectorAll(".a4p-hub-row")).find((r) => r.dataset.path === path);
 	try {

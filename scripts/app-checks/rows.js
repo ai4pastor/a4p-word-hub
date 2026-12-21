@@ -37,7 +37,7 @@
 		check("D 칸: 값이 기호 없이", cellOf(row, "d")?.textContent.includes("은혜") && cellOf(row, "d").textContent.includes("십자가"), cellOf(row, "d")?.textContent);
 		check("태그 칸", cellOf(row, "tags")?.textContent.includes("#옛태그"), cellOf(row, "tags")?.textContent);
 		check("값이 없는 칸도 빈 칸으로 있다(줄이 어긋나지 않게)", cellOf(row, "o") && cellOf(row, "o").textContent === "" && cellOf(rowOf(A), "d")?.textContent === "");
-		check("제목은 그대로", row.querySelector(".a4p-hub-title")?.textContent.includes("분류 B"));
+		check("제목 = 파일 이름 그대로", row.querySelector(".a4p-hub-title")?.textContent === "분류 B 값 있음", row.querySelector(".a4p-hub-title")?.textContent);
 
 		// 칸이 줄마다 같은 자리에 온다 — 세로로 한 줄
 		const rowsNow = Array.from(modal.querySelectorAll(".a4p-hub-row"));
@@ -57,6 +57,14 @@
 		const oHead = head.querySelector(".a4p-hub-c-o");
 		const dateHead = Array.from(head.children).find((c) => c.textContent === "날짜");
 		check("칸 이름에 축 색이 든다(Outcome은 다른 칸 이름과 색이 다르다)", getComputedStyle(oHead).display === "none" || getComputedStyle(oHead).color !== getComputedStyle(dateHead).color, [getComputedStyle(oHead).color, getComputedStyle(dateHead).color]);
+
+		// 제목은 다듬지 않는다 — 앞머리 날짜를 떼거나 밑줄을 가운뎃점으로 바꾸면 미리보기 머리줄 · 탐색기의 이름과 달라 보인다
+		const dated = plugin.store.index.list().find((r) => /^\d{6}_.+_/.test(r.name));
+		if (dated) {
+			await show((f) => (f.scope = { label: "제목", folders: [], files: [dated.path] }));
+			const dr = await waitFor(() => rowOf(dated.path), 3000);
+			check("날짜 · 밑줄이 든 이름도 파일 이름 그대로 보인다", dr?.querySelector(".a4p-hub-title")?.textContent === dated.name, [dr?.querySelector(".a4p-hub-title")?.textContent, dated.name]);
+		} else check("날짜 · 밑줄이 든 이름의 노트가 개발 볼트에 있다(없으면 이 확인을 못 한다)", false);
 
 		// 점검으로 모으면 제목 뒤에 「걸린 까닭」 칸이 선다
 		await show((f) => (f.issue = "emptyKey"));
