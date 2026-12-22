@@ -569,6 +569,24 @@ body {
 
 /* ── 가운데 ── */
 
+/* 위쪽 묶음(즐겨찾기 · 지금 조건 · 함께 쓰인 값 · 점검) — 칸 높이의 45%까지만. 넘치면 이 안에서 스크롤해 목록은 늘 절반 넘게 남는다 */
+.a4p-hub-midtop {
+	flex-shrink: 0;
+	max-height: 45%;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+}
+
+/* 한 줄에 다 들어가지 않아 숨긴 칩 · 필요 없는 「+N」 */
+.a4p-hub-midtop .is-over {
+	display: none;
+}
+
+.a4p-hub-more {
+	white-space: nowrap;
+}
+
 .a4p-hub-active {
 	display: flex;
 	align-items: flex-start;
@@ -1165,8 +1183,6 @@ body {
 .a4p-hub-health {
 	padding: 0 14px 8px;
 	flex-shrink: 0;
-	max-height: 30%;
-	overflow-y: auto;
 }
 
 .a4p-hub-health:empty {

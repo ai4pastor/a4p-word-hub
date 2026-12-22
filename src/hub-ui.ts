@@ -130,6 +130,9 @@ export class HubUI extends Component {
 	private rootEl!: HTMLElement;
 	private inputEl!: HTMLInputElement;
 	private railEl!: HTMLElement;
+	private midTopEl!: HTMLElement;
+	/** 한 줄 맞춤을 마지막으로 한 폭 — 폭이 바뀔 때만 다시 맞춘다 */
+	private fitWidth = 0;
 	private favEl!: HTMLElement;
 	private sortEl!: HTMLSelectElement;
 	private backBtn!: HTMLButtonElement;
@@ -391,10 +394,13 @@ export class HubUI extends Component {
 		const body = this.rootEl.createDiv({ cls: "a4p-hub-body" });
 		this.railEl = body.createDiv({ cls: "a4p-hub-rail" });
 		const mid = body.createDiv({ cls: "a4p-hub-mid" });
-		this.favEl = mid.createDiv({ cls: "a4p-hub-favs" });
-		this.activeEl = mid.createDiv({ cls: "a4p-hub-active" });
-		this.coEl = mid.createDiv({ cls: "a4p-hub-co" });
-		this.healthEl = mid.createDiv({ cls: "a4p-hub-health" });
+		// 위쪽 묶음(즐겨찾기 · 지금 조건 · 함께 쓰인 값 · 점검) — 높이에 한도를 두고 넘치면 이 안에서만 스크롤한다.
+		// 한도가 없으면 조건을 여럿 걸었을 때 위쪽이 칸을 다 차지해 목록이 한두 줄만 남는다
+		this.midTopEl = mid.createDiv({ cls: "a4p-hub-midtop" });
+		this.favEl = this.midTopEl.createDiv({ cls: "a4p-hub-favs" });
+		this.activeEl = this.midTopEl.createDiv({ cls: "a4p-hub-active" });
+		this.coEl = this.midTopEl.createDiv({ cls: "a4p-hub-co" });
+		this.healthEl = this.midTopEl.createDiv({ cls: "a4p-hub-health" });
 		this.headEl = mid.createDiv({ cls: "a4p-hub-listhead" });
 		this.listEl = mid.createDiv({ cls: "a4p-hub-list" });
 		this.listEl.tabIndex = 0;
@@ -452,8 +458,12 @@ export class HubUI extends Component {
 			if (w === 0) return;
 			this.rootEl.toggleClass("is-narrow", w < NARROW_PX);
 			this.rootEl.toggleClass("is-compact", w < COMPACT_PX);
+			// 가운데 칸의 폭이 바뀌면(창 크기 · 미리보기 열고 닫기) 한 줄에 들어가는 칩 수가 달라진다
+			const tw = this.midTopEl.clientWidth;
+			if (tw > 0 && tw !== this.fitWidth) this.fitTop();
 		});
 		this.resizeObserver.observe(this.rootEl);
+		this.resizeObserver.observe(this.midTopEl);
 	}
 
 	// ── 시작 · 다시 읽기 ───────────────────────────────────
@@ -1389,16 +1399,60 @@ export class HubUI extends Component {
 				const chip = this.chip(chips, `is-${c.axis} is-co`, c.value, null, () => this.pick(c.axis, c.value), "누르면 조건에 더하기");
 				chip.createSpan({ cls: "a4p-hub-chip-n", text: c.count.toLocaleString() });
 			}
-			if (list.length > CO_VISIBLE) {
-				const more = chips.createSpan({ cls: "a4p-hub-clear", text: expanded ? "접기" : `+${list.length - CO_VISIBLE}` });
-				more.title = expanded ? "접기" : `${this.axisName(axis)} 값 더 보기`;
-				more.addEventListener("click", () => {
-					if (expanded) this.session.expanded.delete(key);
-					else this.session.expanded.add(key);
-					this.renderCo();
-				});
-			}
+			// 「+N」은 늘 만들어 둔다 — 여덟 개가 안 되어도 좁은 칸에서는 한 줄에 다 들어가지 않는다(`fitLine`이 숨긴 만큼 센다)
+			const more = chips.createSpan({ cls: "a4p-hub-clear a4p-hub-more", text: "접기" });
+			more.title = expanded ? "접기" : `${this.axisName(axis)} 값 더 보기`;
+			more.dataset.extra = String(list.length - visible.length);
+			more.addEventListener("click", () => {
+				if (expanded) this.session.expanded.delete(key);
+				else this.session.expanded.add(key);
+				this.renderCo();
+			});
+			if (expanded) more.toggleClass("is-over", list.length <= 1);
+			else chips.addClass("is-oneline");
 		}
+		this.fitTop();
+	}
+
+	/**
+	 * 위쪽 묶음의 칩 줄들을 한 줄에 맞춘다 — 함께 쓰인 값(축마다) · 즐겨찾기.
+	 * 줄이 둘째 줄로 넘어가면 뒤에서부터 칩을 숨기고 「+N」에 센다. 「+N」을 누르면 그 줄만 펼친다.
+	 */
+	private fitTop(): void {
+		const w = this.midTopEl.clientWidth;
+		if (w === 0) return;
+		this.fitWidth = w;
+		for (const line of Array.from(this.midTopEl.querySelectorAll<HTMLElement>(".a4p-hub-chips.is-oneline"))) this.fitLine(line);
+	}
+
+	private fitLine(line: HTMLElement): void {
+		const more = line.querySelector<HTMLElement>(":scope > .a4p-hub-more");
+		if (!more) return;
+		const kids = Array.from(line.children) as HTMLElement[];
+		// 숨길 수 있는 것 — 「지금 조합 담기」는 늘 보인다
+		const items = kids.filter((k) => k !== more && !k.hasClass("is-add"));
+		for (const k of items) k.removeClass("is-over");
+		const extra = Number(more.dataset.extra ?? 0);
+		const counted = (k: HTMLElement): boolean => !k.hasClass("a4p-hub-fav-sep");
+		let shown = items.length;
+		const sync = (): void => {
+			const n = extra + items.slice(shown).filter(counted).length;
+			more.setText(`+${n.toLocaleString()}`);
+			more.toggleClass("is-over", n === 0);
+		};
+		sync();
+		const first = kids.find((k) => k.offsetParent !== null);
+		if (!first) return;
+		const limit = first.offsetTop + first.offsetHeight / 2;
+		const wrapped = (): boolean => kids.some((k) => !k.hasClass("is-over") && k.offsetTop > limit);
+		while (shown > 1 && wrapped()) {
+			shown -= 1;
+			items[shown].addClass("is-over");
+			sync();
+		}
+		// 「최근」 머리글만 남고 그 뒤 칩이 모두 숨었으면 머리글도 숨긴다
+		const last = items[shown - 1];
+		if (last && !counted(last) && shown < items.length) last.addClass("is-over");
 	}
 
 	// ── 즐겨찾기 ──────────────────────────────────────────
@@ -1499,6 +1553,19 @@ export class HubUI extends Component {
 				});
 			});
 		}
+		// 한 줄에 다 들어가지 않으면 뒤(최근)부터 숨기고 「+N」 — 누르면 모두 편다
+		const all = this.session.expanded.has("fav-all");
+		const more = chips.createSpan({ cls: "a4p-hub-clear a4p-hub-more", text: "접기" });
+		more.title = all ? "한 줄로 접기" : "즐겨찾기 · 최근 모두 보기";
+		more.dataset.extra = "0";
+		more.addEventListener("click", () => {
+			if (all) this.session.expanded.delete("fav-all");
+			else this.session.expanded.add("fav-all");
+			this.renderFav();
+		});
+		if (all) more.toggleClass("is-over", views.length + recent.length <= 1);
+		else chips.addClass("is-oneline");
+		this.fitTop();
 	}
 
 	/** 즐겨찾기마다 지금 그 조합에 맞는 노트 수 — 별 단추에 적는다(누르기 전에 얼마나 나올지 안다) */
