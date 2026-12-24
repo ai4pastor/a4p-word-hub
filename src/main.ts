@@ -1,3 +1,4 @@
+import { BodyFinder } from "./body-finder";
 import { Menu, Notice, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
 import type { ClassifyModal } from "./classify-modal";
 import { FrontTap } from "./front-tap";
@@ -25,6 +26,7 @@ export default class WordHubPlugin extends Plugin {
 	store!: HubStore;
 	/** 화면 상태(조건 · 정렬 · 보기 · 펼침 · 닫기 직전 모습) — 창을 닫아도 남는다 */
 	session!: HubSession;
+	body!: BodyFinder;
 	writer!: HubWriter;
 	actions!: HubActions;
 	/** 분류 템플릿이 쓰려는 속성을 제안으로 받는 장치 */
@@ -59,6 +61,8 @@ export default class WordHubPlugin extends Plugin {
 		this.writer = new HubWriter(this);
 		this.actions = new HubActions(this);
 		this.frontTap = new FrontTap(this.app);
+		// 본문에서 찾기 — 만들기만 한다(처음 쓸 때 읽기 시작하고 듣개를 건다)
+		this.body = new BodyFinder(this.app, this);
 		this.runner = new TemplateRunner(this);
 
 		this.addSettingTab(new HubSettingTab(this.app, this));
@@ -96,6 +100,7 @@ export default class WordHubPlugin extends Plugin {
 			void this.writeSettings();
 		}
 		this.store?.dispose();
+		this.body?.dispose();
 	}
 
 	/** 폴더 · 노트의 이름이 바뀌거나 옮겨지면 설정에 적힌 경로와 되돌리기 기록의 경로도 따라 바꾼다 */

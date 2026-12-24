@@ -1,4 +1,4 @@
-import { setTooltip } from "obsidian";
+import { Platform, setTooltip } from "obsidian";
 import { shortDate } from "./note-meta";
 import { crossKey, crossTab, EMPTY, FilterState, heatLevel, QueryResult } from "./query";
 import { compareKo, displayValue } from "./text";
@@ -249,7 +249,8 @@ export function renderBoard(el: HTMLElement, ctx: ViewContext): void {
 		const cards = col.createDiv({ cls: "a4p-hub-col-cards" });
 		for (const rec of list.slice(0, BOARD_CARDS)) {
 			const card = cards.createDiv({ cls: "a4p-hub-card2" });
-			card.draggable = true;
+			// 터치 화면에서는 끌지 않는다(가로 스크롤과 겹친다) — 단계는 미리보기의 칩으로 옮긴다
+			card.draggable = !Platform.isMobile;
 			card.dataset.path = rec.path;
 			card.createDiv({ cls: "a4p-hub-card2-title", text: rec.name });
 			const meta = card.createDiv({ cls: "a4p-hub-card2-meta" });

@@ -60,6 +60,9 @@
 		const hiddenWide = coLines().reduce((n, l) => n + hidden(l), 0);
 		mid.style.flex = "0 0 380px";
 		await sleep(400);
+		// 창이 숨겨져 있으면(화면 잠금 · 다른 창 뒤) 크기 변화 알림(ResizeObserver)이 오지 않는다 — 그때는 맞춤을 직접 부른다
+		const unseen = document.visibilityState === "hidden";
+		if (unseen) ui.fitTop();
 		const hiddenNarrow = coLines().reduce((n, l) => n + hidden(l), 0);
 		check("칸이 좁아지면 다시 맞춘다 — 여전히 축마다 한 줄", coLines().every(oneLine));
 		check("좁은 칸에서는 더 많이 숨긴다", hiddenNarrow > hiddenWide, [hiddenWide, hiddenNarrow]);

@@ -82,6 +82,8 @@
 		check("값 노트는 있는데 대시보드에 없는 값도 알려 준다", status.innerText.includes("값 노트는 있는데 대시보드에 없는 값"), status.innerText);
 		app.setting.close();
 		await ready();
+		// 설정을 저장한 뒤에야 색인을 다시 만든다 — 저장이 늦으면 아직 예전 색인이다. 정본 목록이 붙을 때까지 기다린다
+		await waitFor(() => plugin.store.state === "ready" && plugin.store.taxonomy.canon, 15000);
 
 		// ── 색인: 정본 목록이 붙는다 ──
 		const canon = plugin.store.taxonomy.canon;
@@ -112,7 +114,9 @@
 		// ── 대시보드 노트를 고치면 다시 읽는다 ──
 		await app.vault.modify(app.vault.getAbstractFileByPath(dash), text + "\n[[🔖은혜]]\n");
 		await waitFor(() => plugin.store.taxonomy.canon?.total === 11, 8000);
-		await sleep(600);
+		// 화면이 따라올 때까지(기기가 바쁘면 늦는다)
+		await waitFor(() => !ui.sorted.some((r) => r.path === B), 6000);
+		await sleep(300);
 		check("대시보드에 값을 더하면 바로 반영된다(B가 빠진다)", plugin.store.taxonomy.canon?.total === 11 && !ui.sorted.some((r) => r.path === B), { total: plugin.store.taxonomy.canon?.total, hits: ui.sorted.length });
 
 		// ── 대시보드 노트의 이름을 바꿔도 설정이 따라간다 ──

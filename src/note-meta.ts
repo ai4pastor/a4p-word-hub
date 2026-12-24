@@ -58,3 +58,17 @@ export function dateFromTime(ms: number): string {
 export function shortDate(date: string): string {
 	return `${date.slice(2, 4)}.${date.slice(5, 7)}.${date.slice(8, 10)}`;
 }
+
+/**
+ * 노트들의 위키링크 — 하나면 `[[이름]]`, 여럿이면 `- [[이름]]` 목록.
+ * 같은 이름의 노트가 볼트에 둘 이상이면(`count(name) > 1`) 경로를 적고 이름을 보이는 글자로 둔다(`[[폴더/이름|이름]]`).
+ */
+export function linkList(notes: { path: string; name: string }[], count: (name: string) => number): string {
+	const link = (n: { path: string; name: string }): string => {
+		if (count(n.name) <= 1) return `[[${n.name}]]`;
+		const noExt = n.path.replace(/\.md$/i, "");
+		return `[[${noExt}|${n.name}]]`;
+	};
+	if (notes.length === 1) return link(notes[0]);
+	return notes.map((n) => `- ${link(n)}`).join("\n");
+}

@@ -21,6 +21,20 @@ export class HubSettingTab extends PluginSettingTab {
 		containerEl.empty();
 		containerEl.addClass("a4p-hub-settings");
 
+		// 허브에서 톱니를 눌러 들어오면 허브 창이 닫힌다 — 설정을 고친 뒤 바로 돌아갈 길
+		new Setting(containerEl)
+			.setName("WORD 허브")
+			.setDesc("설정을 고친 뒤 여기서 바로 허브를 엽니다. 평소에는 왼쪽 띠의 허브 아이콘이나 명령 「WORD 허브 열기」로 엽니다.")
+			.addButton((b) =>
+				b
+					.setButtonText("허브 열기")
+					.setCta()
+					.onClick(() => {
+						(this.app as unknown as { setting?: { close(): void } }).setting?.close?.();
+						this.plugin.openModal();
+					}),
+			);
+
 		this.pkmSection(containerEl);
 		this.excludeSection(containerEl);
 		this.valuesSection(containerEl);

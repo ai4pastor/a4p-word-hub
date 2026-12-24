@@ -29,6 +29,11 @@ export interface PreviewHost {
 	canManage?(file: TFile): boolean;
 	renameNote?(file: TFile): void;
 	trashNote?(file: TFile): void;
+	/** 목록의 앞(-1) · 뒤(1) 노트로 — 머리줄의 ▲ ▼. 터치 화면 · 좁은 창(미리보기가 목록을 가림)에서 ↑↓ 키를 대신한다 */
+	step?(delta: number): void;
+	canStep?(): boolean;
+	/** 본문에서 찾는 낱말(소문자) — 미리보기 본문에서 칠하고 처음 나오는 곳으로 내려간다 */
+	marks?(): string[];
 	/** 지금은 본문을 고치면 안 되는 까닭(다른 쓰기가 도는 중 등) — 괜찮으면 null. 없으면 「고치기」를 만들지 않는다 */
 	editBlocked?(): string | null;
 }
@@ -49,6 +54,11 @@ interface EditState {
 	askEl: HTMLElement;
 	saveBtn: HTMLButtonElement;
 	saving: boolean;
+}
+
+/** 줄바꿈만 다른 글은 같은 글로 본다 — 글상자는 줄바꿈을 모두 \n으로 돌려주므로, CRLF와 LF가 섞인 노트가 열자마자 「고친 글」로 잡히지 않게 */
+function sameLines(a: string, b: string): boolean {
+	return a === b || a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
 }
 
 /** 스크롤 칸에서 지금 자리의 비율(0 ~ 1) — 미리보기와 글상자를 오갈 때 읽던 자리를 비슷하게 맞춘다 */
@@ -83,6 +93,55 @@ export interface PreviewSnapshot {
 
 export function stripFrontmatter(text: string): string {
 	return text.replace(/^﻿/, "").replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
+}
+
+/** 한 노트에서 칠할 곳의 한도 — 흔한 낱말로 긴 노트가 굼떠지지 않게 */
+const MARKS_MAX = 300;
+
+/**
+ * 그려 놓은 본문에서 낱말(소문자)이 나오는 곳을 `<mark>`로 감싼다. 처음 칠한 곳을 돌려준다(없으면 null).
+ * 글자 마디(text node) 하나 안에서만 찾는다 — 굵은 글씨 등으로 마디가 갈린 구절은 칠하지 못한다(찾기 결과에는 든다).
+ */
+export function markWords(root: HTMLElement, words: string[]): HTMLElement | null {
+	const list = words.filter(Boolean);
+	if (list.length === 0) return null;
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	const nodes: Text[] = [];
+	while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+	let first: HTMLElement | null = null;
+	let count = 0;
+	for (const node of nodes) {
+		if (count >= MARKS_MAX) break;
+		const text = node.nodeValue ?? "";
+		const lower = text.toLowerCase();
+		if (!text.trim() || lower.length !== text.length) continue;
+		const hit = new Array<boolean>(text.length).fill(false);
+		let any = false;
+		for (const w of list) {
+			for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + w.length)) {
+				hit.fill(true, at, at + w.length);
+				any = true;
+			}
+		}
+		if (!any) continue;
+		const frag = document.createDocumentFragment();
+		let i = 0;
+		while (i < text.length) {
+			let j = i;
+			while (j < text.length && hit[j] === hit[i]) j++;
+			if (hit[i]) {
+				const mark = document.createElement("mark");
+				mark.className = "a4p-hub-hit";
+				mark.textContent = text.slice(i, j);
+				frag.appendChild(mark);
+				first ??= mark;
+				count++;
+			} else frag.appendChild(document.createTextNode(text.slice(i, j)));
+			i = j;
+		}
+		node.parentNode?.replaceChild(frag, node);
+	}
+	return first;
 }
 
 export class PreviewPane extends Component {
@@ -140,6 +199,24 @@ export class PreviewPane extends Component {
 		this.leave(() => {
 			this.stack = [];
 			void this.show({ file, rowKey: file.path }, anchor);
+		});
+	}
+
+	/**
+	 * 지금 보던 노트에서 다른 노트로 이어서 들어간다(미리보기 안의 링크를 누른 것과 같다) — ← · Esc로 돌아온다.
+	 * 미리보기가 닫혀 있으면 그냥 연다.
+	 */
+	follow(file: TFile): void {
+		const cur = this.current;
+		if (!cur) {
+			this.open(file);
+			return;
+		}
+		if (cur.file.path === file.path) return;
+		this.leave(() => {
+			this.stack.push(cur);
+			if (this.stack.length > STACK_MAX) this.stack.shift();
+			void this.show({ file, rowKey: cur.rowKey });
 		});
 	}
 
@@ -265,6 +342,19 @@ export class PreviewPane extends Component {
 		backBtn.title = this.stack.length > 0 ? "이전 미리보기로 (Esc)" : "미리보기 닫기 (Esc)";
 		backBtn.tabIndex = -1;
 		backBtn.addEventListener("click", () => this.back());
+		// 목록의 앞 · 뒤 노트로 — 따라 들어간 링크가 아니라 목록에서 연 노트일 때만(따라 들어간 길에서는 ←가 먼저다)
+		if (this.host.step && this.stack.length === 0 && this.host.canStep?.() !== false) {
+			const nav = header.createDiv({ cls: "a4p-hub-pv-step" });
+			const stepBtn = (text: string, delta: number, title: string) => {
+				const b = nav.createEl("button", { cls: "a4p-hub-pv-btn a4p-hub-pv-stepbtn", text });
+				b.title = title;
+				b.setAttribute("aria-label", title);
+				b.tabIndex = -1;
+				b.addEventListener("click", () => this.host.step?.(delta));
+			};
+			stepBtn("▲", -1, "목록의 앞 노트 (↑)");
+			stepBtn("▼", 1, "목록의 다음 노트 (↓)");
+		}
 		const manage = !!this.host.canManage?.(p.file);
 		const titleEl = (this.titleEl = header.createSpan({ cls: "a4p-hub-pv-title", text: p.file.basename }));
 		titleEl.title = p.file.path;
@@ -319,7 +409,10 @@ export class PreviewPane extends Component {
 		if (!md.trim()) body.createDiv({ cls: "a4p-hub-empty", text: "본문이 비어 있습니다." });
 		else await MarkdownRenderer.render(app, md, body, p.file.path, child);
 		if (token !== this.renderToken) return;
+		// 본문에서 찾아 들어온 노트 — 찾는 낱말을 칠하고 처음 나오는 대목이 보이게 한다
+		const first = markWords(body, this.host.marks?.() ?? []);
 		if (scrollTo > 0) body.scrollTop = scrollTo * Math.max(0, body.scrollHeight - body.clientHeight);
+		else if (first) body.scrollTop = Math.max(0, first.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - body.clientHeight / 3);
 
 		// 미리보기 안의 링크 → 그 노트를 이어서 미리보기 (창을 떠나지 않음, ←로 복귀)
 		body.addEventListener("click", (e) => {
@@ -351,7 +444,7 @@ export class PreviewPane extends Component {
 	/** 글상자의 글이 고치기 시작할 때와 다른가 */
 	get isDirty(): boolean {
 		const ed = this.edit;
-		return !!ed && withEol(ed.ta.value, ed.eol) !== ed.base;
+		return !!ed && !sameLines(ed.ta.value, ed.base);
 	}
 
 	/**
@@ -443,7 +536,7 @@ export class PreviewPane extends Component {
 		const ed = this.edit;
 		if (!ed || ed.saving) return false;
 		const text = withEol(ed.ta.value, ed.eol);
-		if (text === ed.base) {
+		if (sameLines(text, ed.base)) {
 			this.endEdit(false);
 			then?.();
 			return true;

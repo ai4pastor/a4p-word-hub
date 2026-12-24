@@ -3078,3 +3078,451 @@ body.is-mobile .a4p-hub-row:hover .a4p-hub-rowdel {
 	background: rgba(var(--hub-y), 0.38);
 	color: inherit;
 }
+
+/* ══ 0.6.0 ══════════════════════════════════════════════════════════════ */
+
+/* ── 왼쪽 값 칸 접기 — 어느 폭에서나 ──
+   접으면 목록과 미리보기가 넓어진다. 아주 좁은 창(is-compact)에서는 예전처럼 목록 위에 겹쳐 뜬다. */
+
+.a4p-hub button.a4p-hub-railbtn {
+	display: flex;
+}
+
+.a4p-hub:not(.is-compact).is-rail-off .a4p-hub-rail {
+	display: none;
+}
+
+.a4p-hub:not(.is-compact).is-rail-off button.a4p-hub-railbtn,
+.a4p-hub.is-compact.is-rail-open button.a4p-hub-railbtn {
+	color: var(--interactive-accent);
+	background: hsla(var(--interactive-accent-hsl), 0.14);
+}
+
+/* 좁은 창: 찾기 칸이 첫 줄을 다 쓰고(값 칸 단추만 그 앞에), 나머지 단추는 둘째 줄로 — ← → 만 따로 한 줄을 차지하지 않게 */
+.a4p-hub.is-narrow button.a4p-hub-railbtn {
+	order: -2;
+}
+
+.a4p-hub.is-narrow .a4p-hub-top .a4p-hub-qwrap,
+.a4p-hub.is-compact .a4p-hub-top .a4p-hub-qwrap {
+	order: -1;
+	flex: 1 1 calc(100% - 48px);
+}
+
+/* 가운데 칸이 아주 좁을 때 — 점검 목록의 「걸린 까닭」 칸까지 그려도 가로로 넘치지 않게 제목 · 까닭 칸을 더 줄인다 */
+@container a4phubmid (max-width: 560px) {
+	.a4p-hub:not(.is-compact) .a4p-hub-list.is-detail .a4p-hub-row,
+	.a4p-hub:not(.is-compact) .a4p-hub-list.is-detail .a4p-hub-colhead {
+		grid-template-columns: 16px 62px 64px minmax(90px, 1.6fr) var(--hub-c-why) var(--hub-c-path) var(--hub-c-o) var(--hub-c-d) var(--hub-c-tags) 46px;
+	}
+
+	.a4p-hub-list.is-detail.has-why {
+		--hub-c-why: minmax(76px, 1fr);
+	}
+}
+
+/* ── 터치 화면 — 누를 자리를 넓힌다 ──
+   손가락 끝은 마우스보다 훨씬 크다: 값 줄 · 목록 줄을 높이고, 작은 네모 칸 · 화살표는 보이는 크기는 두되 눌리는 자리만 넓힌다. */
+
+body.is-mobile .a4p-hub-fv {
+	min-height: 34px;
+}
+
+body.is-mobile .a4p-hub-row {
+	min-height: 42px;
+}
+
+body.is-mobile .a4p-hub-cb,
+body.is-mobile .a4p-hub-caret {
+	position: relative;
+}
+
+body.is-mobile .a4p-hub-cb::after,
+body.is-mobile .a4p-hub-caret::after {
+	content: "";
+	position: absolute;
+	inset: -12px -8px;
+}
+
+body.is-mobile .a4p-hub button.a4p-hub-icon,
+body.is-mobile .a4p-hub button.a4p-hub-pv-btn {
+	min-width: 36px;
+	height: 36px;
+}
+
+body.is-mobile .a4p-hub-fav,
+body.is-mobile .a4p-hub-chip {
+	min-height: 30px;
+}
+
+/* ── 미리보기 머리줄: 목록의 앞 · 다음 노트 ▲ ▼ ── */
+
+.a4p-hub-pv-step {
+	display: flex;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.a4p-hub .a4p-hub-pv-step button.a4p-hub-pv-stepbtn {
+	width: 26px;
+	padding: 0;
+	color: var(--text-muted);
+	font-size: 10px;
+	line-height: 1;
+}
+
+.a4p-hub .a4p-hub-pv-step button.a4p-hub-pv-stepbtn:hover {
+	color: var(--text-normal);
+}
+
+/* ── 도움말 창 ── */
+
+.a4p-hub button.a4p-hub-helpbtn {
+	font-weight: var(--font-semibold);
+	font-size: var(--font-ui-medium);
+}
+
+.modal.a4p-hub-help {
+	width: min(92vw, 980px);
+	max-height: 86vh;
+}
+
+.a4p-hub-help-lead {
+	margin: 0 0 12px;
+	color: var(--text-muted);
+}
+
+.a4p-hub-help-grid {
+	columns: 2 380px;
+	column-gap: 28px;
+}
+
+.a4p-hub-help-sec {
+	break-inside: avoid;
+	margin-bottom: 16px;
+}
+
+.a4p-hub-help-title {
+	margin-bottom: 6px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-help-row {
+	display: grid;
+	grid-template-columns: minmax(120px, 38%) minmax(0, 1fr);
+	gap: 10px;
+	align-items: start;
+	padding: 4px 0;
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-help-keys {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+
+.a4p-hub-help-keys kbd {
+	padding: 1px 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-bottom-width: 2px;
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	color: var(--text-normal);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
+}
+
+.a4p-hub-help-or {
+	color: var(--text-faint);
+}
+
+.a4p-hub-help-touch {
+	color: var(--text-accent);
+	font-weight: var(--font-medium);
+}
+
+.a4p-hub-help-text {
+	color: var(--text-normal);
+	line-height: 1.45;
+}
+
+.a4p-hub-help-alt {
+	margin-top: 1px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* ── 찾기 칸 + 「제목 / 본문」 단추 — 한 덩어리 ── */
+
+.a4p-hub-qwrap {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+}
+
+.a4p-hub .a4p-hub-top .a4p-hub-qwrap input.a4p-hub-q,
+.a4p-hub.is-narrow .a4p-hub-top .a4p-hub-qwrap input.a4p-hub-q,
+.a4p-hub.is-compact .a4p-hub-top .a4p-hub-qwrap input.a4p-hub-q {
+	flex: 1 1 auto;
+	min-width: 0;
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+
+.a4p-hub button.a4p-hub-modebtn {
+	height: 32px;
+	padding: 0 12px;
+	flex-shrink: 0;
+	margin-left: -1px;
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.a4p-hub button.a4p-hub-modebtn.is-body {
+	background: rgba(var(--hub-y), 0.3);
+	color: var(--text-normal);
+	font-weight: var(--font-semibold);
+}
+
+/* 본문을 읽는 중 */
+.a4p-hub-bodybusy {
+	flex-shrink: 0;
+	padding: 5px 14px;
+	border-top: 1px solid var(--background-modifier-border);
+	background: rgba(var(--hub-y), 0.14);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+/* 조건 칩: 본문 낱말 — 제목 낱말과 갈리게 */
+.a4p-hub-chip.is-body {
+	border-style: dashed;
+}
+
+/* 목록의 「본문에서」 칸 — 낱말이 나오는 대목 */
+.a4p-hub-list.is-detail .a4p-hub-c-why .a4p-hub-snip {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-align: left;
+}
+
+.a4p-hub mark.a4p-hub-hit {
+	padding: 0 1px;
+	border-radius: 2px;
+	background: rgba(var(--hub-y), 0.38);
+	color: inherit;
+}
+
+/* ── 결과가 0일 때 — 나올 길 ── */
+
+.a4p-hub-empty-lead {
+	margin: 14px auto 6px !important;
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-empty-ways {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 6px;
+	max-width: 620px;
+	margin: 0 auto;
+}
+
+.a4p-hub-empty button.a4p-hub-empty-way {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 0;
+	height: auto;
+	min-height: 28px;
+	padding: 3px 10px;
+	border-radius: 999px;
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.a4p-hub-empty-way-n {
+	color: var(--text-accent);
+	font-weight: var(--font-semibold);
+	font-variant-numeric: tabular-nums;
+}
+
+.a4p-hub-empty-acts {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.a4p-hub-empty-acts button {
+	margin-top: 0;
+	cursor: pointer;
+}
+
+/* ── 즐겨찾기 정리 창 ── */
+
+.modal.a4p-hub-favmodal {
+	width: min(92vw, 560px);
+}
+
+.a4p-hub-favlist {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-height: 60vh;
+	overflow-y: auto;
+}
+
+.a4p-hub-favrow {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+}
+
+.a4p-hub-favrow-main {
+	flex: 1;
+	min-width: 0;
+	cursor: pointer;
+}
+
+.a4p-hub-favrow-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-favrow-what {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-favmodal button.a4p-hub-favrow-btn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	flex-shrink: 0;
+	cursor: pointer;
+}
+
+.a4p-hub-favmodal button.a4p-hub-favrow-btn.is-warn:hover:not(:disabled) {
+	color: var(--text-error);
+}
+
+.a4p-hub-warn button {
+	margin-top: 6px;
+	cursor: pointer;
+}
+
+/* ── 미리보기: 이어진 노트(링크한 노트 · 값이 겹치는 노트) ── */
+
+.a4p-hub-rel {
+	margin-top: 6px;
+	padding-top: 6px;
+	border-top: 1px dashed var(--background-modifier-border);
+	font-size: var(--font-ui-small);
+}
+
+.a4p-hub-rel-head {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.a4p-hub-rel-head:hover {
+	color: var(--text-normal);
+}
+
+.a4p-hub-rel-caret {
+	width: 10px;
+	flex-shrink: 0;
+	font-size: 10px;
+}
+
+.a4p-hub-rel-name {
+	font-weight: var(--font-semibold);
+}
+
+.a4p-hub-rel-n {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-rel-sec {
+	margin-top: 6px;
+}
+
+.a4p-hub-rel-sh {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 2px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.a4p-hub-rel-row {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 3px 6px;
+	border-radius: var(--radius-s);
+	cursor: pointer;
+}
+
+.a4p-hub-rel-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.a4p-hub-rel-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.a4p-hub-rel-why {
+	flex: 0 1 46%;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--hub-d-ink, var(--text-muted));
+	font-size: var(--font-ui-smaller);
+	text-align: right;
+}
+
+.a4p-hub-rel-more {
+	padding: 2px 6px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+body.is-mobile .a4p-hub-rel-row {
+	min-height: 32px;
+	align-items: center;
+}

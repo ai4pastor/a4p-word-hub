@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, TFile } from "obsidian";
+import { MarkdownView, Notice, parseYaml, TFile } from "obsidian";
 import { applyOp, Batch, BatchItem, EditContext, EditOp, KeyChange, planNote, resolvePlain, revertChange, singleAxes } from "./edit";
 import type WordHubPlugin from "./main";
 import { ownWrite } from "./front-tap";
@@ -85,6 +85,23 @@ export class HubWriter {
 		return (this.app.metadataCache.getFileCache(file)?.frontmatter as Frontmatter | undefined) ?? null;
 	}
 
+	/**
+	 * 파일에 지금 적힌 머리말 — 캐시가 아니라 글에서 직접 읽는다. 읽지 못하면 null.
+	 * 캐시는 노트를 쓴 뒤 잠깐 예전 값을 들고 있다. 「고칠 것이 없다」는 판정을 그 캐시만 믿고 내리면,
+	 * 방금 고친 노트를 곧바로 되돌릴 때 되돌릴 것이 없다고 보고 기록까지 버린다 — 건너뛰기 전에 이것으로 한 번 더 본다.
+	 */
+	private async diskFrontmatter(file: TFile): Promise<Frontmatter | null> {
+		try {
+			const text = await this.app.vault.read(file);
+			const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+			if (!m) return {};
+			const fm: unknown = parseYaml(m[1]);
+			return fm && typeof fm === "object" && !Array.isArray(fm) ? (fm as Frontmatter) : {};
+		} catch {
+			return null;
+		}
+	}
+
 	/** 무엇이 바뀔지 계산만 한다 — 아무것도 쓰지 않는다 */
 	plan(paths: string[], ops: EditOp[], label: string): Plan {
 		const ctx = this.context();
@@ -127,6 +144,8 @@ export class HubWriter {
 		const failed: string[] = [];
 		const total = plan.notes.length;
 		const progress = total >= PROGRESS_FROM ? new Notice(`속성을 고치는 중… 0 / ${total}`, 0) : null;
+		// 쓰는 동안 화면은 드문드문만 다시 그린다(노트마다 다시 그리면 쓰기도 느려진다)
+		const release = this.plugin.store.hold?.();
 		// 기록은 첫 노트를 쓰자마자 넣고 조금씩 저장한다(items는 같은 배열이라 쓰는 대로 늘어난다)
 		let batch: Batch | null = null;
 		let unsaved = 0;
@@ -140,7 +159,11 @@ export class HubWriter {
 					// 미리보기 뒤에 노트가 바뀌어 고칠 것이 없어졌으면 아예 쓰지 않는다
 					// (옵시디언은 아무것도 안 바꿔도 머리말을 다시 적는다 — 한 줄 목록 · 007 같은 글자가 달라진다)
 					const cached = this.frontmatter(file);
-					if (cached && planNote(cached, ops, props, ctx).length === 0) continue;
+					if (cached && planNote(cached, ops, props, ctx).length === 0) {
+						// 캐시가 방금 전의 쓰기를 아직 못 따라왔을 수 있다 — 파일의 글로 한 번 더 본다
+						const disk = await this.diskFrontmatter(file);
+						if (!disk || planNote(disk, ops, props, ctx).length === 0) continue;
+					}
 					let changes: KeyChange[] = [];
 					// processFrontMatter는 부를 때마다 fileManager에서 꺼낸다(다른 플러그인이 잠시 바꿔 끼운 함수를 타야 한다)
 					await this.app.fileManager.processFrontMatter(
@@ -173,6 +196,7 @@ export class HubWriter {
 			progress?.hide();
 			if (batch) await this.save();
 			this.busy = false;
+			release?.();
 		}
 		return { written: items.length, failed, batch };
 	}
@@ -197,6 +221,7 @@ export class HubWriter {
 		const result: UndoResult = { label: batch.label, restored: 0, skipped: 0, missing: 0, failed: 0 };
 		const total = batch.items.length;
 		const progress = total >= PROGRESS_FROM ? new Notice(`되돌리는 중… 0 / ${total}`, 0) : null;
+		const release = this.plugin.store.hold?.();
 		/** 쓰지 못한 노트 — 기록에 남겨 두어 다시 되돌릴 수 있게 한다 */
 		const left: BatchItem[] = [];
 		try {
@@ -208,11 +233,15 @@ export class HubWriter {
 					continue;
 				}
 				// 되돌릴 것이 하나도 없으면(그새 모두 고쳐짐) 쓰지 않는다
-				const now = this.frontmatter(file) ?? {};
-				const can = item.changes.filter((c) => JSON.stringify((c.key in now ? now[c.key] : undefined) ?? null) === JSON.stringify(c.after ?? null));
-				if (can.length === 0) {
-					result.skipped += item.changes.length;
-					continue;
+				const revertible = (now: Frontmatter): boolean =>
+					item.changes.some((c) => JSON.stringify((c.key in now ? now[c.key] : undefined) ?? null) === JSON.stringify(c.after ?? null));
+				if (!revertible(this.frontmatter(file) ?? {})) {
+					// 캐시가 방금 전의 쓰기를 아직 못 따라왔을 수 있다 — 파일의 글로 한 번 더 본다(안 보면 기록만 사라지고 값은 남는다)
+					const disk = await this.diskFrontmatter(file);
+					if (!disk || !revertible(disk)) {
+						result.skipped += item.changes.length;
+						continue;
+					}
 				}
 				let restored = 0;
 				let skipped = 0;
@@ -241,6 +270,7 @@ export class HubWriter {
 		} finally {
 			progress?.hide();
 			this.busy = false;
+			release?.();
 		}
 		// 쓰지 못한 노트가 있으면 그것만 기록에 남긴다 — 통째로 버리면 다시 되돌릴 길이 없다
 		if (left.length > 0) batch.items = left;

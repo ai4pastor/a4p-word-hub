@@ -42,7 +42,10 @@
 
 		// ── 줄 끝 휴지통 아이콘 ──
 		const first = rowOf(order[0]);
-		check("줄마다 휴지통 아이콘이 있다(마우스를 올릴 때만 보인다)", first.querySelector(".a4p-hub-rowdel svg") && getComputedStyle(first.querySelector(".a4p-hub-rowdel")).display === "none");
+		check("줄마다 휴지통 자리가 있다(마우스를 올릴 때만 보인다)", first.querySelector(".a4p-hub-rowdel") && getComputedStyle(first.querySelector(".a4p-hub-rowdel")).display === "none");
+		// 아이콘은 마우스가 그 줄에 올라올 때 그린다(줄마다 그려 두면 목록을 다시 그릴 때마다 느려진다)
+		first.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+		check("마우스를 올리면 휴지통 아이콘이 그려진다", !!first.querySelector(".a4p-hub-rowdel svg"));
 		check("아이콘은 칸 나눔 밖에 떠 있다(칸이 밀리지 않는다)", getComputedStyle(first.querySelector(".a4p-hub-rowdel")).position === "absolute");
 
 		// ── 미리보기를 연 채 Delete — 치우고 바로 아래 줄로 ──

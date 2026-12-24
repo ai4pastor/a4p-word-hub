@@ -43,6 +43,8 @@ export interface FilterState {
 	text: string;
 	/** 제목 낱말 — 찾기 칸에서 Tab으로 건 낱말들. 모두 제목에 들어 있는 노트만(값이 없는 일반 노트도 찾는다) */
 	titles: string[];
+	/** 본문 낱말 — 노트의 글(머리말 뺀 본문) 안에 모두 들어 있는 노트만. 띄어쓰기가 든 구절도 한 덩어리로 찾는다 */
+	body: string[];
 	issue: IssueKind | null;
 	/** 탐색기에서 고른 묶음 — 이 폴더들 아래이거나 이 노트들인 것만. 값 없는 노트도 함께 본다 */
 	scope: FilterScope | null;
@@ -67,7 +69,7 @@ export const DEFAULT_MODE: Record<AxisId, MatchMode> = { W: "any", O: "any", R: 
 
 export function emptyFilter(): FilterState {
 	const ax = (axis: AxisId): AxisFilter => ({ include: [], exclude: [], mode: DEFAULT_MODE[axis] });
-	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", titles: [], issue: null, scope: null };
+	return { axes: { W: ax("W"), O: ax("O"), R: ax("R"), D: ax("D") }, tags: [], folders: [], years: [], text: "", titles: [], body: [], issue: null, scope: null };
 }
 
 export function cloneFilter(f: FilterState): FilterState {
@@ -79,6 +81,7 @@ export function cloneFilter(f: FilterState): FilterState {
 		years: f.years.slice(),
 		text: f.text,
 		titles: f.titles.slice(),
+		body: (f.body ?? []).slice(),
 		issue: f.issue,
 		scope: cloneScope(f.scope),
 	};
@@ -102,6 +105,7 @@ export function normalizeFilter(raw: unknown): FilterState {
 	f.years = Array.isArray(o.years) ? o.years.filter((x): x is number => typeof x === "number" && isFinite(x)) : [];
 	f.text = typeof o.text === "string" ? o.text : "";
 	addTitles(f, strs(o.titles));
+	addBody(f, strs(o.body));
 	f.issue = ISSUE_KINDS.includes(o.issue as IssueKind) ? (o.issue as IssueKind) : null;
 	if (o.scope && typeof o.scope === "object") {
 		const s = o.scope as Record<string, unknown>;
@@ -120,13 +124,14 @@ export function isEmptyFilter(f: FilterState): boolean {
 		f.years.length === 0 &&
 		!f.text.trim() &&
 		f.titles.length === 0 &&
+		f.body.length === 0 &&
 		!f.issue &&
 		!f.scope
 	);
 }
 
 export function activeCount(f: FilterState): number {
-	let n = f.tags.length + f.folders.length + f.years.length + f.titles.length + (f.issue ? 1 : 0) + (f.scope ? 1 : 0);
+	let n = f.tags.length + f.folders.length + f.years.length + f.titles.length + f.body.length + (f.issue ? 1 : 0) + (f.scope ? 1 : 0);
 	for (const a of AXES) n += f.axes[a].include.length + f.axes[a].exclude.length;
 	return n;
 }
@@ -236,6 +241,7 @@ export function filterKey(f: FilterState): string {
 		f.years.slice().sort((p, q) => p - q),
 		f.text.trim(),
 		sorted(f.titles.map((w) => w.toLowerCase())),
+		sorted(f.body.map(bodyKey)),
 		f.issue ?? "",
 		f.scope ? [f.scope.label, sorted(f.scope.folders), sorted(f.scope.files)] : null,
 	]);
@@ -256,9 +262,28 @@ export function addTitles(f: FilterState, words: string[]): boolean {
 	return added;
 }
 
-/** 조건이 제목으로 찾는 중인가 — 그때는 WORD 값이 없는 노트도 함께 본다 */
+/** 본문 낱말을 견줄 모양 — NFC · 소문자 · 겹친 공백은 하나로 */
+export function bodyKey(word: string): string {
+	return nfc(word).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * 본문 낱말을 건다 — 구절은 쪼개지 않고 한 덩어리로(「하나님의 나라」). 이미 건 것(대소문자 무시)은 다시 넣지 않는다. 넣은 것이 있으면 true.
+ */
+export function addBody(f: FilterState, words: string[]): boolean {
+	let added = false;
+	for (const raw of words) {
+		const w = nfc(raw).replace(/\s+/g, " ").trim();
+		if (!w || f.body.some((b) => bodyKey(b) === bodyKey(w))) continue;
+		f.body.push(w);
+		added = true;
+	}
+	return added;
+}
+
+/** 조건이 글자(제목 · 본문)로 찾는 중인가 — 그때는 WORD 값이 없는 노트도 함께 본다 */
 export function searchesTitle(f: FilterState): boolean {
-	return f.titles.length > 0 || f.text.trim().length > 0;
+	return f.titles.length > 0 || f.text.trim().length > 0 || f.body.length > 0;
 }
 
 export function toggleTag(f: FilterState, tag: string): void {
@@ -310,6 +335,23 @@ export function issuesOf(rec: NoteRecord, tax: Taxonomy, rules: Record<AxisId, A
 	if (over) out.push("over");
 	if (emptyKey) out.push("emptyKey");
 	return out;
+}
+
+/**
+ * 노트마다 걸린 문제를 기억해 둔다 — 점검으로 모아 보는 동안 조건을 바꿀 때마다 노트 전부를 다시 따지지 않게.
+ * 분류 체계 · 대시보드 목록 · 규칙이 바뀌면 새로 따진다. 노트 기록은 바뀌면 새 객체가 되므로 기록을 열쇠로 쓴다.
+ */
+let issueMemo: { tax: Taxonomy; canon: Taxonomy["canon"]; rules: string; map: WeakMap<NoteRecord, IssueKind[]> } | null = null;
+
+export function issueLookup(tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): (rec: NoteRecord) => IssueKind[] {
+	const key = JSON.stringify(rules);
+	if (!issueMemo || issueMemo.tax !== tax || issueMemo.canon !== tax.canon || issueMemo.rules !== key) issueMemo = { tax, canon: tax.canon, rules: key, map: new WeakMap() };
+	const map = issueMemo.map;
+	return (rec) => {
+		let out = map.get(rec);
+		if (!out) map.set(rec, (out = issuesOf(rec, tax, rules)));
+		return out;
+	};
 }
 
 export interface IssueDetail {
@@ -469,18 +511,30 @@ export interface CompiledFilter {
 	folders: Set<string>;
 	years: Set<number>;
 	words: string[];
+	/** 본문 낱말마다 그 낱말이 본문에 든 노트의 경로들 — 아직 읽지 못한 낱말은 빈 묶음(읽는 대로 채워진다) */
+	body: ReadonlySet<string>[];
 	issue: IssueKind | null;
 	/** 묶음 조건 — 없으면 null */
 	scope: { folders: string[]; files: Set<string>; all: boolean } | null;
 	tax: Taxonomy;
 	rules: Record<AxisId, AxisRule>;
+	/** 노트에 걸린 문제(기억해 둔 것) — 점검 조건이 있을 때 쓴다 */
+	issues: (rec: NoteRecord) => IssueKind[];
 	/** World 값 → 묶음 이름 */
 	groupOf: Map<string, string>;
 	/** 축별 값 → 묶음 이름(묶음이 없는 축은 빈 지도). `groupOfBy.W`가 `groupOf`다 */
 	groupOfBy: Record<AxisId, Map<string, string>>;
 }
 
-export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisId, AxisRule> = DEFAULT_RULES): CompiledFilter {
+const NO_PATHS: ReadonlySet<string> = new Set();
+
+/** bodyHits = 본문 낱말(`bodyKey`) → 그 낱말이 본문에 든 노트의 경로들. 본문은 화면 쪽이 읽어 준다(여기서는 파일을 읽지 않는다) */
+export function compileFilter(
+	f: FilterState,
+	tax: Taxonomy,
+	rules: Record<AxisId, AxisRule> = DEFAULT_RULES,
+	bodyHits?: (word: string) => ReadonlySet<string> | undefined,
+): CompiledFilter {
 	const groupOfBy = { W: new Map(), O: new Map(), R: new Map(), D: new Map() } as Record<AxisId, Map<string, string>>;
 	const membersBy = { W: new Map(), O: new Map(), R: new Map(), D: new Map() } as Record<AxisId, Map<string, string[]>>;
 	for (const axis of AXES) {
@@ -523,10 +577,15 @@ export function compileFilter(f: FilterState, tax: Taxonomy, rules: Record<AxisI
 		folders: new Set(f.folders),
 		years: new Set(f.years),
 		words: [...f.titles, ...f.text.split(/\s+/)].map((w) => nfc(w).toLowerCase()).filter(Boolean),
+		body: f.body
+			.map(bodyKey)
+			.filter(Boolean)
+			.map((w) => bodyHits?.(w) ?? NO_PATHS),
 		issue: f.issue,
 		scope: f.scope ? { folders: f.scope.folders.filter(Boolean), files: new Set(f.scope.files), all: f.scope.folders.includes("") } : null,
 		tax,
 		rules,
+		issues: issueLookup(tax, rules),
 		groupOf,
 		groupOfBy,
 	};
@@ -577,7 +636,8 @@ function passesDim(rec: NoteRecord, c: CompiledFilter, dim: Dim): boolean {
 /** 글자 찾기·점검처럼 어느 축의 숫자에도 늘 걸리는 조건 */
 function passesFixed(rec: NoteRecord, c: CompiledFilter): boolean {
 	for (const w of c.words) if (!rec.lower.includes(w)) return false;
-	if (c.issue && !issuesOf(rec, c.tax, c.rules).includes(c.issue)) return false;
+	for (const set of c.body) if (!set.has(rec.path)) return false;
+	if (c.issue && !c.issues(rec).includes(c.issue)) return false;
 	if (c.scope && !c.scope.all && !c.scope.files.has(rec.path) && !c.scope.folders.some((d) => isUnder(rec.path, d))) return false;
 	return true;
 }
@@ -843,6 +903,8 @@ export function sortHits(hits: NoteRecord[], key: SortKey, opts: SortOptions = {
 export interface ParsedQuery {
 	adds: { axis: AxisId; value: string; exclude: boolean }[];
 	tags: string[];
+	/** 「b:낱말」 · 「본문:낱말」 — 본문에서 찾을 낱말 */
+	body: string[];
 	/** 값으로 못 맞춘 조각 — 그대로 이름 찾기에 쓴다 */
 	text: string;
 	/** 「w:없는값」처럼 축은 적었는데 맞는 값이 없던 조각 */
@@ -853,7 +915,7 @@ const PREFIX: Record<string, AxisId> = { w: "W", o: "O", r: "R", d: "D" };
 
 function tokenize(input: string): string[] {
 	const out: string[] = [];
-	const re = /(-?[a-zA-Z]:)?"([^"]*)"|\S+/g;
+	const re = /(-?(?:[a-zA-Z]|본문):)?"([^"]*)"|\S+/g;
 	let m: RegExpExecArray | null;
 	while ((m = re.exec(input)) !== null) {
 		if (m[2] !== undefined) out.push((m[1] ?? "") + m[2]);
@@ -867,9 +929,14 @@ function tokenize(input: string): string[] {
  * 값은 이름·번호·앞부분으로 맞춘다(「없음」은 값이 빈 노트).
  */
 export function parseQuery(input: string, tax: Taxonomy): ParsedQuery {
-	const out: ParsedQuery = { adds: [], tags: [], text: "", unresolved: [] };
+	const out: ParsedQuery = { adds: [], tags: [], body: [], text: "", unresolved: [] };
 	const rest: string[] = [];
 	for (const tok of tokenize(nfc(input))) {
+		const b = tok.match(/^(?:[bB]|본문):(.+)$/);
+		if (b) {
+			if (b[1].trim()) out.body.push(b[1].trim());
+			continue;
+		}
 		const m = tok.match(/^(-)?([wordWORD]):(.+)$/);
 		if (m) {
 			const axis = PREFIX[m[2].toLowerCase()];
@@ -911,6 +978,39 @@ export function describeFilter(f: FilterState, tax: Taxonomy): string {
 	for (const d of f.folders) parts.push(d || "볼트 맨 위");
 	for (const y of f.years) parts.push(String(y));
 	for (const w of f.titles) parts.push(`「${w}」`);
+	for (const w of f.body) parts.push(`본문「${w}」`);
 	if (f.text.trim()) parts.push(`「${f.text.trim()}」`);
 	return parts.join(" · ");
+}
+
+// ── 조건 하나씩 ──────────────────────────────────────────
+
+export interface FilterPart {
+	/** 화면에 보일 이름 — 「십자가」 · 「완료 빼고」 · 「#청소년부」 … */
+	label: string;
+	/** 그 조건 하나만 뺀다 */
+	drop(f: FilterState): void;
+}
+
+/**
+ * 걸려 있는 조건을 하나씩 — 결과가 0일 때 「이 조건을 빼면 몇 개」를 보여 주는 데 쓴다.
+ * 탐색기에서 고른 묶음(scope)과 점검은 「좁히는 조건」이 아니라 「보는 범위」라 넣지 않는다.
+ */
+export function filterParts(f: FilterState, tax: Taxonomy): FilterPart[] {
+	const parts: FilterPart[] = [];
+	const short = (axis: AxisId, value: string): string => {
+		if (value === EMPTY) return `${axis} 값 없음`;
+		return (tax.byValue[axis].get(value) ?? tax.groupEntries.get(value))?.bare ?? value;
+	};
+	for (const axis of AXES) {
+		for (const v of f.axes[axis].include) parts.push({ label: short(axis, v), drop: (x) => (x.axes[axis].include = x.axes[axis].include.filter((y) => y !== v)) });
+		for (const v of f.axes[axis].exclude) parts.push({ label: `${short(axis, v)} 빼고`, drop: (x) => (x.axes[axis].exclude = x.axes[axis].exclude.filter((y) => y !== v)) });
+	}
+	for (const t of f.tags) parts.push({ label: `#${t}`, drop: (x) => (x.tags = x.tags.filter((y) => y !== t)) });
+	for (const d of f.folders) parts.push({ label: d || "볼트 맨 위", drop: (x) => (x.folders = x.folders.filter((y) => y !== d)) });
+	for (const y of f.years) parts.push({ label: String(y), drop: (x) => (x.years = x.years.filter((z) => z !== y)) });
+	for (const w of f.titles) parts.push({ label: `제목 「${w}」`, drop: (x) => (x.titles = x.titles.filter((y) => y !== w)) });
+	for (const w of f.body) parts.push({ label: `본문 「${w}」`, drop: (x) => (x.body = x.body.filter((y) => y !== w)) });
+	if (f.text.trim()) parts.push({ label: `제목 「${f.text.trim()}」`, drop: (x) => (x.text = "") });
+	return parts;
 }

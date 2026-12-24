@@ -12,6 +12,9 @@ const H = (() => {
 	};
 	const plugin = app.plugins.plugins["a4p-word-hub"];
 	const checks = [];
+	/** 이 확인이 연 허브 화면 · 우리가 닫았는가 — 도중에 밖에서 닫히면(같은 볼트를 쓰는 다른 작업) 그 뒤 결과는 믿을 수 없다 */
+	let opened = null;
+	let closedByUs = false;
 	const DIR = "A4P WORD 허브 시험/확인용";
 	const TEMPLATE = "A4P 허브 시험용 분류 템플릿.md";
 	const note = (name) => `${DIR}/${name}.md`;
@@ -46,6 +49,8 @@ const H = (() => {
 			if (plugin.modals.size === 0) plugin.openModal();
 			await waitFor(() => plugin.store.state === "ready" && document.querySelector(".a4p-hub-modal"));
 			const ui = Array.from(plugin.modals)[0].ui;
+			opened = ui;
+			closedByUs = false;
 			if (plugin.session.view !== view) {
 				plugin.session.view = view;
 				ui.reload();
@@ -55,7 +60,7 @@ const H = (() => {
 		},
 		/** 허브가 띄운 작은 창들을 닫는다(쓰지 않고 닫기) — 확인이 중간에 멈춰도 창이 남지 않게 */
 		async closeModals() {
-			const sel = ".modal.a4p-hub-multi, .modal.a4p-hub-propmodal, .modal.a4p-hub-trash, .modal.a4p-hub-classify, .modal.a4p-hub-bulk, .modal.a4p-hub-name";
+			const sel = ".modal.a4p-hub-multi, .modal.a4p-hub-propmodal, .modal.a4p-hub-trash, .modal.a4p-hub-classify, .modal.a4p-hub-bulk, .modal.a4p-hub-name, .modal.a4p-hub-help, .modal.a4p-hub-favmodal";
 			for (let i = 0; i < 8 && document.querySelector(sel); i++) {
 				const m = document.querySelector(sel);
 				if (m.classList.contains("a4p-hub-classify")) plugin.classifying?.abort();
@@ -65,6 +70,7 @@ const H = (() => {
 			}
 		},
 		closeHub() {
+			closedByUs = true;
 			for (const m of Array.from(plugin.modals)) m.close();
 			plugin.session.last = null;
 		},
@@ -90,6 +96,8 @@ const H = (() => {
 			}
 		},
 		done(extra = {}) {
+			// 허브 창이 도중에 밖에서 닫혔으면 알린다 — 그때의 실패는 플러그인이 아니라 간섭 탓이다(다시 돌린다)
+			if (opened && !closedByUs && !opened.rootEl?.isConnected) checks.push({ name: "허브 창이 끝까지 열려 있었다(밖에서 닫혔다 — 같은 볼트를 쓰는 다른 작업이 있으면 다시 돌린다)", ok: false });
 			return JSON.stringify({ ok: checks.every((c) => c.ok), checks, ...extra });
 		},
 	};

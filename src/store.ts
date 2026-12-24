@@ -17,6 +17,9 @@ import { buildRecord, dominantAxis, WordIndex } from "./word-index";
 export type StoreState = "idle" | "building" | "ready";
 
 const CHUNK = 2000;
+/** 색인이 바뀐 뒤 화면에 알리기까지 — 평소 · 여러 노트를 쓰는 동안 */
+const EMIT_MS = 150;
+const HELD_EMIT_MS = 1200;
 
 export class HubStore extends Events {
 	taxonomy: Taxonomy = emptyTaxonomy();
@@ -37,6 +40,8 @@ export class HubStore extends Events {
 	private queued: Promise<void> | null = null;
 	private rebuildTimer: number | null = null;
 	private disposed = false;
+	/** 잇달아 쓰는 중인 작업 수 — 0보다 크면 화면 알림을 드문드문 보낸다 */
+	private holds = 0;
 	/** 속성값 대시보드에서 읽은 정본 목록 — 정하지 않았거나 노트가 없으면 null */
 	private canon: Canon | null = null;
 
@@ -260,10 +265,34 @@ export class HubStore extends Events {
 
 	private emitSoon(): void {
 		if (this.emitTimer !== null) return;
-		this.emitTimer = window.setTimeout(() => {
+		// 여러 노트를 잇달아 쓰는 동안에는 드문드문만 알린다(`hold`)
+		this.emitTimer = window.setTimeout(
+			() => {
+				this.emitTimer = null;
+				this.trigger("change");
+			},
+			this.holds > 0 ? HELD_EMIT_MS : EMIT_MS,
+		);
+	}
+
+	/**
+	 * 여러 노트를 잇달아 쓰는 동안 부른다 — 돌려받은 함수를 끝에서 부르면 풀린다.
+	 * 색인은 그때그때 맞추지만 화면 알림은 드문드문만 보낸다. 노트를 하나 쓸 때마다 화면 전체를 다시 그리면
+	 * 수백 개를 고칠 때 쓰는 일과 그리는 일이 한 줄에서 다퉈 둘 다 느려진다.
+	 */
+	hold(): () => void {
+		this.holds++;
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			this.holds = Math.max(0, this.holds - 1);
+			if (this.holds > 0 || this.emitTimer === null) return;
+			// 기다리던 알림은 곧바로 보낸다
+			window.clearTimeout(this.emitTimer);
 			this.emitTimer = null;
-			this.trigger("change");
-		}, 150);
+			this.emitSoon();
+		};
 	}
 
 	private onChanged(file: TFile, cache: CachedMetadata): void {

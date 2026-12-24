@@ -13,6 +13,10 @@
 	const ui = await H.openHub();
 	const modal = document.querySelector(".a4p-hub-modal");
 	const rail = modal.querySelector(".a4p-hub-rail");
+	// 이 확인은 화면 요소의 자리를 잰다 — 그동안 볼트의 다른 노트가 바뀌어(동기화 · 같은 볼트를 쓰는 다른 작업) 화면이 다시 그려지면
+	// 붙들고 있던 요소가 바뀐다. 도는 동안에는 바깥 변화로 다시 그리지 않게 하고 끝에서 되돌린다(이 확인은 노트를 고치지 않는다)
+	const realStoreChange = ui.onStoreChange;
+	ui.onStoreChange = () => {};
 	const f = () => plugin.session.filter;
 	const tax = plugin.store.taxonomy;
 	const reset = async () => {
@@ -243,6 +247,7 @@
 			await closeMenu();
 		}
 	} finally {
+		ui.onStoreChange = realStoreChange;
 		await closeMenu();
 		await H.closeModals();
 		plugin.settings.savedViews = saved.views;

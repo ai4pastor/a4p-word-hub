@@ -1,4 +1,4 @@
-import { App, Modal } from "obsidian";
+import { App, Modal, Platform } from "obsidian";
 import { HubUI } from "./hub-ui";
 import type WordHubPlugin from "./main";
 
@@ -24,8 +24,9 @@ export class HubModal extends Modal {
 		this.contentEl.empty();
 		this.ui = new HubUI(this.plugin, { kind: "modal", close: () => this.close() }, this.contentEl);
 		this.ui.load();
-		// 옵시디언이 창을 연 직후 포커스를 창 자체로 옮기므로 다음 틱에 찾기 칸으로 가져온다
-		window.setTimeout(() => this.ui?.focusInput(), 0);
+		// 옵시디언이 창을 연 직후 포커스를 창 자체로 옮기므로 다음 틱에 찾기 칸으로 가져온다.
+		// 터치 화면에서는 가져오지 않는다 — 열 때마다 화면 자판이 올라와 목록의 절반을 가린다
+		if (!Platform.isMobile) window.setTimeout(() => this.ui?.focusInput(), 0);
 	}
 
 	private forced = false;

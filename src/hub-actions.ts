@@ -559,19 +559,27 @@ export class HubActions {
 	 */
 	private async settleDates(notes: TrashedNote[]): Promise<void> {
 		if (notes.length === 0) return;
-		for (const wait of [1500, 2500]) {
+		let rewound = 0;
+		for (const [round, wait] of [1500, 2500].entries()) {
 			await new Promise<void>((r) => window.setTimeout(r, wait));
 			for (const note of notes) {
 				const file = this.app.vault.getAbstractFileByPath(note.path);
 				if (!(file instanceof TFile) || file.stat.mtime === note.mtime) continue;
 				try {
-					if ((await this.app.vault.read(file)) !== note.data) continue;
+					if ((await this.app.vault.read(file)) !== note.data) {
+						// 글 안에 템플릿 명령(<% … %>)이 든 노트는 「새 파일에 템플릿 실행」이 그 명령을 돌려 글을 바꿔 놓는다
+						// (예제로 적어 둔 명령이 오늘 날짜로 바뀌는 식). 되살린 직후 한 번, 적어 둔 글로 돌린다 —
+						// 그 뒤(둘째 확인)에 달라진 글은 사람이 고친 것일 수 있어 손대지 않는다
+						if (round > 0 || !note.data.includes("<%")) continue;
+						rewound++;
+					}
 					await this.app.vault.modify(file, note.data, { ctime: note.ctime, mtime: note.mtime });
 				} catch (e) {
 					console.error("A4P WORD 허브: 되살린 노트의 날짜를 맞추지 못했습니다", note.path, e);
 				}
 			}
 		}
+		if (rewound > 0) this.plugin.notice(`되살린 노트 ${rewound.toLocaleString()}개의 글을 다른 플러그인이 바꿔 놓아(글 안의 템플릿 명령 실행) 휴지통으로 옮기기 전의 글로 되돌렸습니다.`);
 	}
 
 	/** 되살릴 노트가 들어 있던 폴더가 그새 없어졌으면 다시 만든다(위 폴더부터 차례로) */

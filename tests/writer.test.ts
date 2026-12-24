@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
 import { Notice, TFile } from "./obsidian-stub";
 import type WordHubPlugin from "../src/main";
 import { DEFAULT_PROPS, DEFAULT_RULES } from "../src/types";
@@ -23,6 +24,8 @@ interface Fake {
 	calls: string[];
 	/** 쓰기 직전에 부르는 갈고리 */
 	hook: { before: ((path: string) => void) | null };
+	/** 캐시가 들고 있는 낡은 머리말(경로별) — 있으면 캐시는 이것을 돌려준다(파일은 notes가 진짜) */
+	stale: Map<string, Frontmatter>;
 	rename(from: string, to: string): void;
 	saved(): { label: string; items: { path: string; changes: unknown[] }[] }[];
 }
@@ -35,16 +38,19 @@ function fake(initial: Record<string, Frontmatter>): Fake {
 	const failing = new Set<string>();
 	const calls: string[] = [];
 	const hook: Fake["hook"] = { before: null };
+	const stale = new Map<string, Frontmatter>();
 	const app = {
 		vault: {
 			getAbstractFileByPath: (path: string) => files.get(path) ?? null,
+			// 파일의 글 — 머리말을 YAML로 적어 돌려준다(캐시와 달리 늘 지금 값)
+			read: async (file: TFile) => `---\n${stringify(notes.get(file.path) ?? {})}---\n본문\n`,
 			adapter: {
 				exists: async (path: string) => disk.has(path),
 				read: async (path: string) => disk.get(path) ?? "",
 				write: async (path: string, data: string) => void disk.set(path, data),
 			},
 		},
-		metadataCache: { getFileCache: (file: TFile) => ({ frontmatter: notes.get(file.path) }) },
+		metadataCache: { getFileCache: (file: TFile) => ({ frontmatter: stale.get(file.path) ?? notes.get(file.path) }) },
 		fileManager: {
 			processFrontMatter: async (file: TFile, fn: (fm: Frontmatter) => void) => {
 				hook.before?.(file.path);
@@ -68,6 +74,7 @@ function fake(initial: Record<string, Frontmatter>): Fake {
 		failing,
 		calls,
 		hook,
+		stale,
 		rename(from, to) {
 			const file = files.get(from) as TFile;
 			files.delete(from);
@@ -203,5 +210,40 @@ describe("쓰기 · 되돌리기", () => {
 		const res = await f.writer.apply(f.writer.plan(["a.md"], ADD, "부활 더하기"));
 		expect(res.written).toBe(1);
 		expect(f.saved()).toHaveLength(1);
+	});
+});
+
+describe("캐시가 쓰기를 못 따라왔을 때", () => {
+	it("방금 고친 노트를 곧바로 되돌려도 되돌린다(캐시는 고치기 전 값)", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] } });
+		const before = { doctrine: [L("🔖십자가")] };
+		await f.writer.apply(f.writer.plan(["a.md"], ADD, "부활 더하기"));
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖십자가"), L("🔖부활")] });
+		// 캐시는 아직 고치기 전 값을 들고 있다
+		f.stale.set("a.md", before);
+		const res = await f.writer.undoLast();
+		expect(res).toMatchObject({ restored: 1, skipped: 0 });
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖십자가")] });
+		expect(f.saved()).toHaveLength(0);
+	});
+
+	it("캐시로는 고칠 것이 없어 보여도 파일이 다르면 쓴다", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] } });
+		const plan = f.writer.plan(["a.md"], ADD, "부활 더하기");
+		// 미리보기 뒤에 캐시만 「이미 부활이 있다」고 잘못 들고 있다
+		f.stale.set("a.md", { doctrine: [L("🔖십자가"), L("🔖부활")] });
+		const res = await f.writer.apply(plan);
+		expect(res.written).toBe(1);
+		expect(f.notes.get("a.md")).toEqual({ doctrine: [L("🔖십자가"), L("🔖부활")] });
+	});
+
+	it("파일도 그대로면 쓰지 않는다(머리말을 다시 적지 않게)", async () => {
+		const f = fake({ "a.md": { doctrine: [L("🔖십자가")] } });
+		const plan = f.writer.plan(["a.md"], ADD, "부활 더하기");
+		// 미리보기 뒤에 다른 곳에서 이미 부활을 넣었다
+		f.notes.set("a.md", { doctrine: [L("🔖십자가"), L("🔖부활")] });
+		const res = await f.writer.apply(plan);
+		expect(res.written).toBe(0);
+		expect(f.calls).toEqual([]);
 	});
 });

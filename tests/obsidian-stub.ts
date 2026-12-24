@@ -1,4 +1,9 @@
 /** 시험용 옵시디언 대역 — writer · store가 쓰는 것만 흉내 낸다. */
+import { parse } from "yaml";
+
+export function parseYaml(text: string): unknown {
+	return parse(text);
+}
 
 export class TAbstractFile {
 	path = "";
